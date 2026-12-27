@@ -1,7 +1,28 @@
 /* Bee Rust site — curated release history (source: docs/CHANGELOG.zh.md + CHANGELOG.md) */
 window.BeeChangelog = [
   {
-    version: '1.8.0', date: '2026-12-28', tag: 'latest',
+    version: '1.8.1', date: '2026-12-28', tag: 'latest',
+    zh: {
+      title: '缓存失效竞态与幂等响应头',
+      summary: 'bee_cache::ProtectedCache 改为按 key 串行化缓存写入与 invalidate，失效会终止在途 singleflight；bee_router 幂等中间件尊重 Cache-Control no-store/private/no-cache，缓存键纳入 Accept/Content-Type，并剥离 Age。',
+      items: [
+        'bee_cache：ProtectedCache 按 key 串行化缓存写入与 invalidate(key)；失效会终止在途 singleflight，让失效后的新调用重新加载，竞态写入不再写回旧值，且不同 key 不再互相抑制。',
+        'bee_router：幂等中间件不再缓存带 Cache-Control no-store/private/no-cache 的响应，缓存键纳入 Accept 与 Content-Type，存储响应时剥离 Age，并拒绝缓存包含 Set-Cookie 或 Vary 的条目。',
+        '测试总数更新为 539。'
+      ]
+    },
+    en: {
+      title: 'Cache invalidation races and idempotency headers',
+      summary: 'bee_cache::ProtectedCache now serializes cache stores and invalidate per key, retiring in-flight singleflight on invalidation; bee_router idempotency respects Cache-Control no-store/private/no-cache, adds Accept/Content-Type to the cache key, and strips Age.',
+      items: [
+        'bee_cache: ProtectedCache serializes cache stores and invalidate(key) per key; invalidation retires the in-flight singleflight so later callers start a fresh load, racing stores cannot write stale data back, and unrelated keys are no longer suppressed.',
+        'bee_router: idempotency no longer caches responses with Cache-Control no-store/private/no-cache, includes Accept and Content-Type in the scoped cache key, strips Age from stored responses, and rejects cached entries containing Set-Cookie or Vary.',
+        'Test count updated to 539.'
+      ]
+    }
+  },
+  {
+    version: '1.8.0', date: '2026-12-28', tag: 'guards',
     zh: {
       title: '缓存三防、事务连接与幂等回放',
       summary: 'bee_cache::ProtectedCache 提供 cache-aside 单飞加载、负缓存、TTL 抖动与 epoch 失效；ORM CheckedConn 实现 Db，可在 begin() 事务内执行 Model/QuerySet 并在 drop 时回滚；bee_router 新增幂等回放中间件，按 Idempotency-Key 重放 2xx 响应。',

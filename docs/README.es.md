@@ -193,7 +193,7 @@ Controladores MVC: el trait `Controller` + `Context`, con soporte para namespace
 - Redirección / interrupción: `ctx.redirect()` / `ctx.abort()`
 - Sesión y parámetros: `ctx.session` / `ctx.session_mut()`
 - Presupuesto de latencia (opcional): `Router::latency(LatencyConfig::new(cache))` otorga a GET/HEAD un presupuesto total predeterminado de 6 ms (4 ms de manejador + 2 ms de reserva para el fallback de caché); las respuestas públicas se almacenan en caché y se reproducen al agotarse el tiempo con `X-Bee-Cache: stale`, o la petición devuelve 504. Las escrituras conservan el tiempo de espera de 30 s; `LatencyStats` expone P50/P99.
-- Repetición idempotente (opcional): `Router::idempotency(IdempotencyConfig::new(cache))` exige `Idempotency-Key` en peticiones que no sean GET/HEAD (1–128 caracteres alfanuméricos ASCII o `-_.`, si no, 400); la clave hasheada se delimita por método, ruta, `Host`, `Authorization`, `Cookie` y cuerpo; las respuestas 2xx completadas (≤ 1 MiB) se reproducen con `X-Bee-Idempotency: replayed`, los cuerpos de petición demasiado grandes devuelven 413 y un duplicado en curso devuelve 409 `in-progress`; la E/S de caché tiene un tiempo límite de 2 s.
+- Repetición idempotente (opcional): `Router::idempotency(IdempotencyConfig::new(cache))` exige `Idempotency-Key` en peticiones que no sean GET/HEAD (1–128 caracteres alfanuméricos ASCII o `-_.`, si no, 400); la clave hasheada se delimita por método, ruta, `Host`, `Authorization`, `Cookie`, `Accept`, `Content-Type` y cuerpo; las respuestas 2xx completadas (≤ 1 MiB) se reproducen con `X-Bee-Idempotency: replayed`, eliminando `Age` al reproducir; las respuestas cuyo `Cache-Control` contenga `no-store` / `private` / `no-cache` no se almacenan en caché; los cuerpos de petición demasiado grandes devuelven 413 y un duplicado en curso devuelve 409 `in-progress`; la E/S de caché tiene un tiempo límite de 2 s.
 
 ### Detección de seguridad (feature `security`)
 
@@ -213,7 +213,7 @@ La macro derivada `#[derive(Config)]`, con soporte para cargar INI y recarga en 
 
 ### Motores de almacenamiento
 
-KV / caché (Redis / Memcached), motores de búsqueda (Elasticsearch / OpenSearch / ClickHouse), bases de datos de grafos (Neo4j / NebulaGraph / ArangoDB) y bases de datos de series temporales (InfluxDB / IoTDB / QuestDB) comparten abstracciones unificadas por trait; los drivers se compilan según los feature flags. Los backends Redis usan un pool de conexiones real (`deadpool-redis`), y `bee_kv::RedisLock` ofrece un bloqueo distribuido (adquisición `SET NX PX` + liberación en Lua, espera acotada en `acquire` y renovación automática con `try_lock_with_watchdog`). Los pools de Redis exponen `status()` / `RedisPoolStatus` y `RedisOptions` con un tiempo de espera de respuesta configurable; `redis-tls` habilita `rediss://` y credenciales ACL en la URL; `redis-sentinel` / `redis-cluster` añaden backends KV/caché Sentinel y Cluster. La primera URL de Sentinel también aporta las credenciales ACL, la base de datos, el protocolo y TLS de la conexión al maestro; las conexiones del pool se siguen reciclando con PING sin comprobar el rol, por lo que un antiguo maestro degradado que siga siendo accesible puede continuar sirviendo. Los comandos de Cluster no están limitados por el tiempo de espera de respuesta. `bee_cache::ProtectedCache` añade a la caché `get_or_load(key, ttl, loader)` estilo cache-aside con singleflight por clave dentro del proceso (contra breakdown), caché negativa (`negative_ttl`, 30 s por defecto, contra penetration), jitter de TTL (`ttl_jitter`, ±10 % por defecto, contra avalanche) e `invalidate(key)` con comprobación de epoch; reserva los namespaces `bee:protect:val:` / `bee:protect:neg:`. El singleflight es local al proceso: usa `RedisLock` entre instancias.
+KV / caché (Redis / Memcached), motores de búsqueda (Elasticsearch / OpenSearch / ClickHouse), bases de datos de grafos (Neo4j / NebulaGraph / ArangoDB) y bases de datos de series temporales (InfluxDB / IoTDB / QuestDB) comparten abstracciones unificadas por trait; los drivers se compilan según los feature flags. Los backends Redis usan un pool de conexiones real (`deadpool-redis`), y `bee_kv::RedisLock` ofrece un bloqueo distribuido (adquisición `SET NX PX` + liberación en Lua, espera acotada en `acquire` y renovación automática con `try_lock_with_watchdog`). Los pools de Redis exponen `status()` / `RedisPoolStatus` y `RedisOptions` con un tiempo de espera de respuesta configurable; `redis-tls` habilita `rediss://` y credenciales ACL en la URL; `redis-sentinel` / `redis-cluster` añaden backends KV/caché Sentinel y Cluster. La primera URL de Sentinel también aporta las credenciales ACL, la base de datos, el protocolo y TLS de la conexión al maestro; las conexiones del pool se siguen reciclando con PING sin comprobar el rol, por lo que un antiguo maestro degradado que siga siendo accesible puede continuar sirviendo. Los comandos de Cluster no están limitados por el tiempo de espera de respuesta. `bee_cache::ProtectedCache` añade a la caché `get_or_load(key, ttl, loader)` estilo cache-aside con singleflight por clave dentro del proceso (contra breakdown), caché negativa (`negative_ttl`, 30 s por defecto, contra penetration), jitter de TTL (`ttl_jitter`, ±10 % por defecto, contra avalanche) e `invalidate(key)`, serializado por clave con las escrituras de caché, que retira cualquier singleflight en curso y hace que las llamadas posteriores a la invalidación recarguen datos frescos, sin afectar a claves no relacionadas; reserva los namespaces `bee:protect:val:` / `bee:protect:neg:`. El singleflight es local al proceso: usa `RedisLock` entre instancias.
 
 ### Sesión, registros y plantillas
 
@@ -266,7 +266,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.8.0", features = ["full"] }
+bee_rust = { version = "1.8.1", features = ["full"] }
 ```
 
 ## Notas técnicas
@@ -300,14 +300,14 @@ bee_rust = { version = "1.8.0", features = ["full"] }
 | Crate | Función | Equivalente en Beego |
 |-------|------|-----------|
 | `bee_rust` | Meta-crate, punto de entrada unificado | — |
-| `bee_router` | Enrutado + controlador + Context + filtros + repetición idempotente | `server/web`, `context` |
+| `bee_router` | Enrutado + controlador + Context + filtros + repetición idempotente (respeta Cache-Control) | `server/web`, `context` |
 | `bee_orm` | ORM + QuerySet + CheckedConn transaccional | `client/orm` |
 | `bee_kv` | Abstracción unificada KV/Cache | `client/cache` (extensión) |
 | `bee_search` | Motor de búsqueda/análisis | — (nuevo) |
 | `bee_graph` | Base de datos de grafos | — (nuevo) |
 | `bee_tsdb` | Base de datos de series temporales | — (nuevo) |
 | `bee_config` | Gestión de configuración + recarga en caliente | `client/config` |
-| `bee_cache` | Abstracción de caché + ProtectedCache (singleflight / caché negativa / jitter) | `client/cache` |
+| `bee_cache` | Abstracción de caché + ProtectedCache (singleflight / caché negativa / jitter / invalidación serializada por clave) | `client/cache` |
 | `bee_session` | Gestión de sesiones (Memory/Redis implementado; Cookie/Database planificado) | `server/web/session` |
 | `bee_logs` | Registros | `logs` |
 | `bee_template` | Renderizado de plantillas | — (mejorado) |
@@ -315,22 +315,22 @@ bee_rust = { version = "1.8.0", features = ["full"] }
 
 ### Cobertura de tests
 
-Los 530 tests del repositorio pasan:
+Los 539 tests del repositorio pasan:
 
 | Crate | N.º de tests |
 |-------|--------|
 | bee_config | 10 |
-| bee_cache | 40 |
+| bee_cache | 42 |
 | bee_template | 2 |
 | bee_logs | 3 |
 | bee_kv | 37 |
 | bee_search | 23 |
 | bee_graph | 21 |
 | bee_tsdb | 21 |
-| bee_orm | 225 |
+| bee_orm | 231 |
 | bee_orm_macro | 27 |
 | bee_session | 3 |
-| bee_router | 87 |
+| bee_router | 88 |
 | bee_cli | 31 |
 
 ## Apoya el proyecto

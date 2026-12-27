@@ -147,9 +147,9 @@ Cache contract:
 
 ### Idempotency / replay
 
-`Router::idempotency(IdempotencyConfig::new(cache))` is opt-in middleware for non-`GET`/`HEAD` requests that carry an `Idempotency-Key` header; requests without the header pass through. Keys are validated at the boundary: 1–128 ASCII alphanumerics or `-_.`; invalid keys return `400` without running the handler. The cache key is an opaque hash of method, path/query, `Host`, `Authorization`, `Cookie`, the idempotency key, and the request body.
+`Router::idempotency(IdempotencyConfig::new(cache))` is opt-in middleware for non-`GET`/`HEAD` requests that carry an `Idempotency-Key` header; requests without the header pass through. Keys are validated at the boundary: 1–128 ASCII alphanumerics or `-_.`; invalid keys return `400` without running the handler. The cache key is an opaque hash of method, path/query, `Host`, `Authorization`, `Cookie`, `Accept`, `Content-Type`, the idempotency key, and the request body.
 
-The request body is buffered for hashing up to `max_request_body` (default 2 MiB) and handed unchanged to the handler; oversized or unreadable bodies return `413` with `x-bee-idempotency: body-too-large` without running the handler. Completed `2xx` responses with an exact-size body ≤ `max_body` (default 1 MiB) are stored for `ttl` (default 24h); responses with `Set-Cookie` or `Vary` are not cached. Before storing, hop-by-hop headers, `Content-Length`, and `Date` are stripped; replay rebuilds the body and headers and adds `x-bee-idempotency: replayed`. A duplicate request for an in-flight key in the same process returns `409` with `x-bee-idempotency: in-progress`; an RAII guard releases the key on completion, panic, or drop. Cache get/set calls are bounded by `cache_timeout` (default 2s; a get timeout/error is a miss, a set timeout/error skips caching). The layer sits inside the router's 30s timeout, while `latency` remains outermost.
+The request body is buffered for hashing up to `max_request_body` (default 2 MiB) and handed unchanged to the handler; oversized or unreadable bodies return `413` with `x-bee-idempotency: body-too-large` without running the handler. Completed `2xx` responses with an exact-size body ≤ `max_body` (default 1 MiB) are stored for `ttl` (default 24h); responses with `Set-Cookie` or `Vary` are not cached, and responses whose `Cache-Control` contains a `no-store`, `private`, or `no-cache` directive are not cached either. Before storing, hop-by-hop headers, `Content-Length`, `Date`, and `Age` are stripped; replay rebuilds the body and headers and adds `x-bee-idempotency: replayed`. Decoding rejects cached entries containing `Set-Cookie` or `Vary` and treats them as a miss. A duplicate request for an in-flight key in the same process returns `409` with `x-bee-idempotency: in-progress`; an RAII guard releases the key on completion, panic, or drop. Cache get/set calls are bounded by `cache_timeout` (default 2s; a get timeout/error is a miss, a set timeout/error skips caching). The layer sits inside the router's 30s timeout, while `latency` remains outermost.
 
 Config builders: `.ttl(Duration)` (≥ 1s), `.max_body(usize)`, `.max_request_body(usize)`, `.cache_timeout(Duration)` (> 0).
 
@@ -170,7 +170,7 @@ let app = Router::new()
     .ns("/api", |ns| ns.post("/orders", create_order));
 ```
 
-> Limitation: the duplicate in-flight guard is per-process; cross-process duplicates sharing a cache can race (use a shared lock or route by key). Only `2xx` responses without `Set-Cookie`/`Vary` are cached.
+> Limitation: the duplicate in-flight guard is per-process; cross-process duplicates sharing a cache can race (use a shared lock or route by key). Only `2xx` responses without `Set-Cookie`/`Vary` or a `Cache-Control` `no-store`/`private`/`no-cache` directive are cached.
 
 ## Security Detection (`security` feature)
 
@@ -487,7 +487,7 @@ let v = cache.get("k").await?;
 
 `get_or_load(key, ttl, loader)` takes a loader returning `Future<Output = Result<Option<Vec<u8>>, CacheError>>`. A per-key in-process singleflight (cache breakdown) runs one loader for concurrent callers of the same key; `Ok(None)` stores a negative marker for `negative_ttl` (cache penetration); positive and negative TTLs get ± jitter (cache avalanche); cache errors degrade to the loader (get errors are misses, set/delete errors are ignored). Cancelling the leader wakes waiters and clears the in-flight slot; `Err` is not cached and propagates to leader and waiters.
 
-`invalidate(key)` deletes the value and negative marker (ignoring `NotFound`, propagating other errors) and advances an epoch so racing loads do not store stale results.
+Cache stores and `invalidate(key)` are serialized per key (striped async locks); `invalidate(key)` deletes the value and negative marker (ignoring `NotFound`, propagating other errors) and retires the in-flight singleflight for the key, so waiters retry and callers arriving after invalidation start a fresh load. A racing store cannot write stale data back, and unrelated keys are not suppressed.
 
 Reserved entry key namespaces: `bee:protect:val:<key>` / `bee:protect:neg:<key>` (raw cache users, sessions, and latency are unaffected).
 
@@ -508,7 +508,7 @@ let value = protected
 protected.invalidate("user:42").await?;
 ```
 
-> Limitation: singleflight is per-process; across instances use `RedisLock` or sticky routing. The invalidation epoch is also per-process.
+> Limitation: singleflight and per-key serialization state are per-process; across instances use `RedisLock` or sticky routing.
 
 **Search Engine (implemented, opt-in):**
 ```rust

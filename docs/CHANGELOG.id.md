@@ -4,6 +4,12 @@
 
 > Pemberian versi: selama proyek masih 1.x, rilis minor dapat memuat perubahan yang memutus API; pin versi persis jika Anda melakukan match `OrmError` secara menyeluruh. Lihat 1.3.0 dan 1.6.0.
 
+## [1.8.1] — 2026-12-28
+
+### Diperbaiki
+- `bee_cache`: `ProtectedCache` kini menyerialkan penulisan cache dan `invalidate(key)` per kunci; invalidasi mempensiunkan singleflight yang sedang berjalan dan membuat pemanggil yang datang sesudahnya memulai pemuatan baru, sehingga penulisan yang bersaing tidak dapat menulis balik data basi dan kunci yang tidak terkait tidak lagi saling ditekan.
+- `bee_router`: idempotensi tidak lagi men-cache respons dengan `Cache-Control: no-store` / `private` / `no-cache`, menyertakan `Accept` dan `Content-Type` dalam kunci cache terbatas, menghapus `Age` dari respons tersimpan, dan menolak entri cache yang berisi `Set-Cookie` atau `Vary`.
+
 ## [1.8.0] — 2026-12-28
 
 ### Ditambahkan

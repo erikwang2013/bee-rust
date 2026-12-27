@@ -4,6 +4,12 @@
 
 > Versionnement : tant que le projet est en 1.x, les versions mineures peuvent inclure des changements cassants d'API ; épinglez une version exacte si vous faites un match exhaustif sur `OrmError`. Voir 1.3.0 et 1.6.0.
 
+## [1.8.1] — 2026-12-28
+
+### Corrections
+- `bee_cache` : `ProtectedCache` sérialise désormais les écritures de cache et `invalidate(key)` par clé ; l'invalidation retire un singleflight en vol et fait démarrer un nouveau chargement aux appelants arrivant après, de sorte qu'une écriture concurrente ne peut plus remettre de données obsolètes et que les clés indépendantes ne sont plus bloquées mutuellement.
+- `bee_router` : l'idempotence ne met plus en cache les réponses portant `Cache-Control: no-store` / `private` / `no-cache`, inclut `Accept` et `Content-Type` dans la clé de cache délimitée, retire `Age` des réponses stockées et rejette les entrées en cache contenant `Set-Cookie` ou `Vary`.
+
 ## [1.8.0] — 2026-12-28
 
 ### Ajouts

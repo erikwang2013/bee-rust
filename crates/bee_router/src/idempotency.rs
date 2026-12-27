@@ -4,10 +4,11 @@
 //! Enable it on a [`Router`](crate::Router) with
 //! [`Router::idempotency`](crate::Router::idempotency). A request carrying an
 //! `Idempotency-Key` header is hashed with its method, path/query, `Host`
-//! authority, `Authorization`, `Cookie`, request body, and the key itself into
-//! an opaque cache key under `bee:idem:`. On a cache hit the stored response
-//! is replayed with `X-Bee-Idempotency: replayed`; on a miss the handler runs
-//! once and an eligible `2xx` response is stored before it is returned.
+//! authority, `Authorization`, `Cookie`, `Accept`, `Content-Type`, request
+//! body, and the key itself into an opaque cache key under `bee:idem:`. On a
+//! cache hit the stored response is replayed with `X-Bee-Idempotency:
+//! replayed`; on a miss the handler runs once and an eligible `2xx` response is
+//! stored before it is returned.
 //!
 //! Request identity and limits:
 //! - Keys are validated at the boundary: 1..=128 ASCII alphanumerics or `-_.`.
@@ -18,12 +19,13 @@
 //!   limit or fail to read return `413` with `X-Bee-Idempotency: body-too-large`
 //!   without running the handler.
 //! - Responses are cached only when the status is `2xx`, the exact body size
-//!   is at most [`IdempotencyConfig::max_body`] (default 1 MiB), and there is
-//!   no `Set-Cookie` or `Vary` header. Otherwise the response passes through
-//!   untouched.
+//!   is at most [`IdempotencyConfig::max_body`] (default 1 MiB), there is no
+//!   `Set-Cookie` or `Vary` header, and `Cache-Control` does not contain a
+//!   `no-store`, `private`, or `no-cache` directive (parsed comma-separated,
+//!   case-insensitively). Otherwise the response passes through untouched.
 //! - Before storing, hop-by-hop headers (`connection`, `keep-alive`,
 //!   `proxy-authenticate`, `proxy-authorization`, `te`, `trailer`,
-//!   `transfer-encoding`, `upgrade`), `content-length`, and `date` are
+//!   `transfer-encoding`, `upgrade`), `content-length`, `date`, and `age` are
 //!   stripped. Replay rebuilds the body from stored bytes, preserves the
 //!   remaining headers, and lets the server set length; no other headers are
 //!   filtered or rewritten.
@@ -45,8 +47,8 @@
 //! The stored format is private to this module: magic `BID1`, status `u16` BE,
 //! header count `u16` BE, then per header a `u16` BE length-prefixed name and a
 //! `u32` BE length-prefixed value, followed by the raw body. Decode validates
-//! every length against the payload before allocating and treats any malformed
-//! entry as a miss.
+//! every length against the payload before allocating, rejects `Set-Cookie`,
+//! `Vary`, and stripped headers, and treats any malformed entry as a miss.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -54,7 +56,9 @@ use std::time::Duration;
 
 use axum::body::{Body, HttpBody, to_bytes};
 use axum::extract::{Request, State};
-use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, HOST, SET_COOKIE, VARY};
+use axum::http::header::{
+    ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, HOST, SET_COOKIE, VARY,
+};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
@@ -204,6 +208,7 @@ pub(crate) async fn middleware(
     if !response.status().is_success()
         || response.headers().contains_key(SET_COOKIE)
         || response.headers().contains_key(VARY)
+        || cache_control_forbids(response.headers())
     {
         return response;
     }
@@ -256,7 +261,7 @@ fn cache_key(parts: &Parts, key: &str, body: &[u8]) -> String {
     hash_field(&mut first, &mut second, parts.method.as_str().as_bytes());
     hash_field(&mut first, &mut second, path.as_bytes());
     hash_field(&mut first, &mut second, authority);
-    for header in [AUTHORIZATION, COOKIE] {
+    for header in [AUTHORIZATION, COOKIE, ACCEPT, CONTENT_TYPE] {
         let values = parts.headers.get_all(header);
         hash_field(&mut first, &mut second, &(values.iter().count() as u64).to_le_bytes());
         for value in values.iter() {
@@ -303,8 +308,23 @@ impl Entry {
     }
 }
 
-/// Hop-by-hop headers plus framing/date headers are not replayed; the server
-/// recomputes length and date for the replayed body.
+/// Response `Cache-Control` forbids caching when any comma-separated directive
+/// is `no-store`, `private`, or `no-cache` (case-insensitive, optional value).
+fn cache_control_forbids(headers: &HeaderMap) -> bool {
+    headers.get_all(CACHE_CONTROL).iter().any(|value| {
+        value.to_str().is_ok_and(|value| {
+            value.split(',').any(|directive| {
+                let name = directive.split('=').next().unwrap_or_default().trim();
+                name.eq_ignore_ascii_case("no-store")
+                    || name.eq_ignore_ascii_case("private")
+                    || name.eq_ignore_ascii_case("no-cache")
+            })
+        })
+    })
+}
+
+/// Hop-by-hop headers plus framing/date/age headers are not replayed; the
+/// server recomputes length and date for the replayed body.
 fn skip_header(name: &HeaderName) -> bool {
     matches!(
         name.as_str(),
@@ -318,6 +338,7 @@ fn skip_header(name: &HeaderName) -> bool {
             | "upgrade"
             | "content-length"
             | "date"
+            | "age"
     )
 }
 
@@ -379,7 +400,7 @@ fn decode(bytes: &[u8], max_body: usize) -> Option<Entry> {
             return None;
         }
         let name = HeaderName::from_bytes(take(&mut cursor, name_len)?).ok()?;
-        if skip_header(&name) {
+        if skip_header(&name) || name == SET_COOKIE || name == VARY {
             return None;
         }
         let value_len = u32::from_be_bytes(take(&mut cursor, 4)?.try_into().ok()?) as usize;

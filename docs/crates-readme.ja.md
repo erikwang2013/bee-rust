@@ -17,7 +17,7 @@ cargo add bee_rust
 
 ```toml
 [dependencies]
-bee_rust = "1.8.0"
+bee_rust = "1.8.1"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -76,7 +76,7 @@ curl http://localhost:8080/api/v1/health    # OK
 最小構成（ORM もデータベースドライバも不要）：
 
 ```toml
-bee_rust = { version = "1.8.0", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.8.1", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## サブクレート
@@ -86,11 +86,11 @@ bee_rust = { version = "1.8.0", default-features = false, features = ["router", 
 | Crate | 機能 | Beego 対応 |
 |-------|--------------|-------------------|
 | `bee_rust` | メタクレート、単一の入口 | — |
-| `bee_router` | ルーティング + コントローラ + `Context` + フィルタ + コントローラマウント（`Router::context` / `ns.controller`）+ Cookie オプション + opt-in GET/HEAD レイテンシ予算 + 冪等リプレイミドルウェア（`Router::idempotency(IdempotencyConfig::new(cache))`：`Idempotency-Key`、Host/Auth/Cookie/body を含むハッシュ化スコープ付きキャッシュキー、2xx リプレイ、400/409/413、`cache_timeout`） | `server/web`, `context` |
+| `bee_router` | ルーティング + コントローラ + `Context` + フィルタ + コントローラマウント（`Router::context` / `ns.controller`）+ Cookie オプション + opt-in GET/HEAD レイテンシ予算 + 冪等リプレイミドルウェア（`Router::idempotency(IdempotencyConfig::new(cache))`：`Idempotency-Key`、Host/Auth/Cookie/Accept/Content-Type/body を含むハッシュ化スコープ付きキャッシュキー、2xx リプレイ（`Cache-Control` no-store/private/no-cache はスキップし `Age` は除去）、400/409/413、`cache_timeout`） | `server/web`, `context` |
 | `bee_orm` | ORM + QuerySet + CRUD + コネクションプール + プール状態 / スロークエリ計測 + 非破壊マイグレーション + belongs_to/has_many リレーション + `#[bee(shard_key)]` / 並行同期による key-required シャーディング + `CheckedConn` が `Db` を実装（`begin()` トランザクション内で Model/QuerySet 操作を実行、drop でロールバック：SQLite は同期、PG/MySQL は Tokio ランタイム上でベストエフォート、MySQL はプールリセットでフォールバック）；MySQL は複数ステートメント操作を単一ロックで直列化 | `client/orm` |
 | `bee_config` | 設定 + ホットリロード | `client/config` |
 | `bee_logs` | ログ | `logs` |
-| `bee_cache` | キャッシュ抽象 + `ProtectedCache` cache-aside `get_or_load`（キー単位の singleflight、ネガティブキャッシュ既定 30s、TTL ジッター既定 ±10%、`invalidate` エポック、予約済み `bee:protect:` 名前空間） | `client/cache` |
+| `bee_cache` | キャッシュ抽象 + `ProtectedCache` cache-aside `get_or_load`（キー単位の singleflight、ネガティブキャッシュ既定 30s、TTL ジッター既定 ±10%、キー単位で直列化される `invalidate`（エポックの代わりに実行中の singleflight を終了）、予約済み `bee:protect:` 名前空間） | `client/cache` |
 | `bee_session` | セッション管理 （Memory/Redis 実装済み、Cookie/Database 計画中） | `server/web/session` |
 | `bee_template` | テンプレートレンダリング | — （拡張） |
 | `bee_kv` | KV/キャッシュ抽象 + 実 Redis プール & ロック + status / 設定可能なタイムアウト / watchdog / 上限付き acquire / TLS·ACL / Sentinel·Cluster | `client/cache` （拡張） |
@@ -102,7 +102,7 @@ bee_rust = { version = "1.8.0", default-features = false, features = ["router", 
 これらは個別に依存することもできます。たとえば Elasticsearch クライアントだけを使う場合：
 
 ```toml
-bee_search = { version = "1.8.0", features = ["elasticsearch"] }
+bee_search = { version = "1.8.1", features = ["elasticsearch"] }
 ```
 
 ## 対応データベース

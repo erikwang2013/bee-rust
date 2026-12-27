@@ -143,9 +143,9 @@ async fn feed() -> impl IntoResponse {
 
 ### Idempotency / रिप्ले
 
-`Router::idempotency(IdempotencyConfig::new(cache))` `Idempotency-Key` हेडर वाले गैर-`GET`/`HEAD` अनुरोधों के लिए opt-in मिडलवेयर है; बिना हेडर वाले अनुरोध सीधे आगे बढ़ते हैं। कुंजियाँ सीमा पर जाँची जाती हैं: 1–128 ASCII अक्षर-अंक या `-_.`; अमान्य कुंजी हैंडलर चलाए बिना `400` लौटाती है। कैश कुंजी method, path/query, `Host`, `Authorization`, `Cookie`, idempotency key और request body का अपारदर्शी हैश है।
+`Router::idempotency(IdempotencyConfig::new(cache))` `Idempotency-Key` हेडर वाले गैर-`GET`/`HEAD` अनुरोधों के लिए opt-in मिडलवेयर है; बिना हेडर वाले अनुरोध सीधे आगे बढ़ते हैं। कुंजियाँ सीमा पर जाँची जाती हैं: 1–128 ASCII अक्षर-अंक या `-_.`; अमान्य कुंजी हैंडलर चलाए बिना `400` लौटाती है। कैश कुंजी method, path/query, `Host`, `Authorization`, `Cookie`, `Accept`, `Content-Type`, idempotency key और request body का अपारदर्शी हैश है।
 
-हैश के लिए request body को `max_request_body` (डिफ़ॉल्ट 2 MiB) तक बफ़र किया जाता है और फिर हैंडलर को बिना बदले दिया जाता है; अधिक बड़ा या अपठनीय body हैंडलर चलाए बिना `413` और `x-bee-idempotency: body-too-large` देता है। पूर्ण `2xx` प्रतिक्रियाएँ जिनका सटीक body आकार ≤ `max_body` (डिफ़ॉल्ट 1 MiB) है, `ttl` (डिफ़ॉल्ट 24h) तक संग्रहित होती हैं; `Set-Cookie` या `Vary` वाली प्रतिक्रियाएँ कैश नहीं होतीं। संग्रह से पहले hop-by-hop हेडर, `Content-Length`, `Date` हटाए जाते हैं; रिप्ले body और हेडर पुनर्बनाता है और `x-bee-idempotency: replayed` जोड़ता है। उसी प्रक्रिया में पहले से चल रही कुंजी का डुप्लिकेट अनुरोध `409` और `x-bee-idempotency: in-progress` देता है; RAII गार्ड पूर्ण/panic/drop पर कुंजी छोड़ता है। कैश get/set `cache_timeout` (डिफ़ॉल्ट 2s; get टाइमआउट/त्रुटि = miss, set टाइमआउट/त्रुटि = कैश छोड़ें) से सीमित हैं। यह परत राउटर के 30s टाइमआउट के अंदर है, `latency` सबसे बाहर रहती है।
+हैश के लिए request body को `max_request_body` (डिफ़ॉल्ट 2 MiB) तक बफ़र किया जाता है और फिर हैंडलर को बिना बदले दिया जाता है; अधिक बड़ा या अपठनीय body हैंडलर चलाए बिना `413` और `x-bee-idempotency: body-too-large` देता है। पूर्ण `2xx` प्रतिक्रियाएँ जिनका सटीक body आकार ≤ `max_body` (डिफ़ॉल्ट 1 MiB) है, `ttl` (डिफ़ॉल्ट 24h) तक संग्रहित होती हैं; `Set-Cookie` या `Vary` वाली प्रतिक्रियाएँ, और जिनके `Cache-Control` में `no-store`/`private`/`no-cache` निर्देश हो, वे भी कैश नहीं होतीं। संग्रह से पहले hop-by-hop हेडर, `Content-Length`, `Date`, `Age` हटाए जाते हैं; रिप्ले body और हेडर पुनर्बनाता है और `x-bee-idempotency: replayed` जोड़ता है। डिकोडिंग में `Set-Cookie` या `Vary` वाली कैश प्रविष्टियाँ अस्वीकार कर miss मानी जाती हैं। उसी प्रक्रिया में पहले से चल रही कुंजी का डुप्लिकेट अनुरोध `409` और `x-bee-idempotency: in-progress` देता है; RAII गार्ड पूर्ण/panic/drop पर कुंजी छोड़ता है। कैश get/set `cache_timeout` (डिफ़ॉल्ट 2s; get टाइमआउट/त्रुटि = miss, set टाइमआउट/त्रुटि = कैश छोड़ें) से सीमित हैं। यह परत राउटर के 30s टाइमआउट के अंदर है, `latency` सबसे बाहर रहती है।
 
 कॉन्फ़िग बिल्डर: `.ttl(Duration)` (≥ 1s), `.max_body(usize)`, `.max_request_body(usize)`, `.cache_timeout(Duration)` (> 0)।
 
@@ -166,7 +166,7 @@ let app = Router::new()
     .ns("/api", |ns| ns.post("/orders", create_order));
 ```
 
-> सीमा: डुप्लिकेट in-flight गार्ड प्रति-प्रक्रिया है; समान कैश साझा करने वाली प्रक्रियाओं के डुप्लिकेट प्रतिस्पर्धा कर सकते हैं (साझा लॉक या कुंजी-आधारित रूटिंग उपयोग करें)। केवल `Set-Cookie`/`Vary` रहित `2xx` प्रतिक्रियाएँ ही कैश होती हैं।
+> सीमा: डुप्लिकेट in-flight गार्ड प्रति-प्रक्रिया है; समान कैश साझा करने वाली प्रक्रियाओं के डुप्लिकेट प्रतिस्पर्धा कर सकते हैं (साझा लॉक या कुंजी-आधारित रूटिंग उपयोग करें)। केवल `Set-Cookie`/`Vary` रहित और `Cache-Control` में `no-store`/`private`/`no-cache` निर्देश रहित `2xx` प्रतिक्रियाएँ ही कैश होती हैं।
 
 ## सुरक्षा जाँच (`security` feature)
 
@@ -483,7 +483,7 @@ let v = cache.get("k").await?;
 
 `get_or_load(key, ttl, loader)` का loader `Future<Output = Result<Option<Vec<u8>>, CacheError>>` लौटाता है। प्रति-कुंजी प्रक्रिया-आंतरिक singleflight (breakdown रोकथाम) एक ही कुंजी के समवर्ती कॉलरों के लिए एक ही loader चलाता है; `Ok(None)` `negative_ttl` के लिए नेगेटिव मार्कर रखता है (penetration रोकथाम); धनात्मक व ऋणात्मक TTL में ± jitter लगता है (avalanche रोकथाम); कैश त्रुटियाँ loader तक नरम हो जाती हैं (get त्रुटि = miss, set/delete त्रुटि अनदेखी)। लीडर रद्द होने पर प्रतीक्षारत जागते हैं और in-flight स्लॉट साफ़ होता है; `Err` कैश नहीं होता और लीडर व प्रतीक्षारत दोनों तक पहुँचता है।
 
-`invalidate(key)` मान और नेगेटिव मार्कर दोनों हटाता है (`NotFound` अनदेखा, अन्य त्रुटियाँ प्रवाहित) और epoch बढ़ाता है ताकि दौड़ते लोड पुराने परिणाम संग्रहीत न करें।
+कैश संग्रह और `invalidate(key)` प्रति-कुंजी क्रमबद्ध होते हैं (स्ट्राइप्ड async लॉक); `invalidate(key)` मान और नेगेटिव मार्कर हटाता है (`NotFound` अनदेखा, अन्य त्रुटियाँ प्रवाहित) और कुंजी की चल रही singleflight को सेवानिवृत्त करता है, जिससे प्रतीक्षारत पुनः प्रयास करते हैं और अमान्यीकरण के बाद आए कॉलर नए सिरे से लोड करते हैं। दौड़ता संग्रह पुराना डेटा वापस नहीं लिख सकता, और असंबंधित कुंजियाँ दबाई नहीं जातीं।
 
 आरक्षित कुंजी नेमस्पेस: `bee:protect:val:<key>` / `bee:protect:neg:<key>` (कच्चे कैश उपयोगकर्ता, Session और latency अप्रभावित)।
 
@@ -504,7 +504,7 @@ let value = protected
 protected.invalidate("user:42").await?;
 ```
 
-> सीमा: singleflight प्रति-प्रक्रिया है; कई इंस्टैंस के लिए `RedisLock` या sticky रूटिंग उपयोग करें। invalidate epoch भी प्रति-प्रक्रिया है।
+> सीमा: singleflight और प्रति-कुंजी क्रमबद्धता स्थिति प्रति-प्रक्रिया हैं; कई इंस्टैंस के लिए `RedisLock` या sticky रूटिंग उपयोग करें।
 
 **खोज इंजन (कार्यान्वित, opt-in):**
 ```rust

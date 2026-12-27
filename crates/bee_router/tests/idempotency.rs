@@ -9,9 +9,9 @@ use async_trait::async_trait;
 use axum::Router as AxumRouter;
 use axum::body::{Body, to_bytes};
 use axum::extract::State;
-use axum::http::header::{SET_COOKIE, VARY};
-use axum::http::{Method, Request, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::http::header::{CACHE_CONTROL, SET_COOKIE, VARY};
+use axum::http::{HeaderValue, Method, Request, StatusCode, Uri};
+use axum::response::Response;
 use bee_cache::{Cache, CacheError, MemoryCache};
 use bee_router::Router;
 use bee_router::idempotency::IdempotencyConfig;
@@ -76,14 +76,18 @@ async fn read(State(state): State<TestState>) -> Response {
     Response::builder().status(StatusCode::OK).body(Body::from("read")).unwrap()
 }
 
-async fn with_cookie(State(state): State<TestState>) -> Response {
+async fn uncacheable(State(state): State<TestState>, uri: Uri) -> Response {
     state.calls.fetch_add(1, Ordering::SeqCst);
-    ([(SET_COOKIE, "session=abc; Path=/")], "cookie").into_response()
-}
-
-async fn with_vary(State(state): State<TestState>) -> Response {
-    state.calls.fetch_add(1, Ordering::SeqCst);
-    ([(VARY, "accept")], "vary").into_response()
+    let mut response = Response::new(Body::from("uncacheable"));
+    let (name, value) = match uri.path() {
+        "/api/cookie" => (SET_COOKIE, "session=abc; Path=/"),
+        "/api/vary" => (VARY, "accept"),
+        "/api/cc1" => (CACHE_CONTROL, "max-age=60, no-store"),
+        "/api/cc2" => (CACHE_CONTROL, "PRIVATE, max-age=0"),
+        _ => (CACHE_CONTROL, "public, No-Cache=\"set-cookie\""),
+    };
+    response.headers_mut().insert(name, HeaderValue::from_static(value));
+    response
 }
 
 async fn with_headers(State(state): State<TestState>) -> Response {
@@ -92,6 +96,7 @@ async fn with_headers(State(state): State<TestState>) -> Response {
         .status(StatusCode::OK)
         .header("connection", "keep-alive")
         .header("content-length", "999")
+        .header("age", "120")
         .header("content-type", "text/plain")
         .header("x-custom", "yes")
         .body(Body::from("replay-me"))
@@ -107,8 +112,11 @@ fn build_app(state: TestState, config: IdempotencyConfig) -> AxumRouter {
                 .post("/other", create)
                 .post("/fail", fail)
                 .post("/large", large)
-                .post("/cookie", with_cookie)
-                .post("/vary", with_vary)
+                .post("/cookie", uncacheable)
+                .post("/vary", uncacheable)
+                .post("/cc1", uncacheable)
+                .post("/cc2", uncacheable)
+                .post("/cc3", uncacheable)
                 .post("/headers", with_headers)
                 .get("/read", read)
         })
@@ -144,6 +152,10 @@ fn request(method: Method, uri: &str, key: Option<&str>) -> Request<Body> {
     request_with(method, uri, key, &[], "")
 }
 
+async fn send_once(app: &AxumRouter, method: Method, uri: &str, key: Option<&str>) -> Response {
+    app.clone().oneshot(request(method, uri, key)).await.unwrap()
+}
+
 async fn send(
     app: &AxumRouter,
     key: Option<&str>,
@@ -164,16 +176,14 @@ async fn same_key_replays_without_reexecuting() {
     let state = TestState::default();
     let app = app(state.clone(), cache());
 
-    let first =
-        app.clone().oneshot(request(Method::POST, "/api/items", Some("key-1"))).await.unwrap();
+    let first = send_once(&app, Method::POST, "/api/items", Some("key-1")).await;
     assert_eq!(first.status(), StatusCode::CREATED);
     assert_eq!(first.headers().get("x-custom").unwrap(), "yes");
     assert!(first.headers().get("x-bee-idempotency").is_none());
     assert_eq!(body_string(first).await, "created 1");
     assert_eq!(state.calls(), 1);
 
-    let second =
-        app.clone().oneshot(request(Method::POST, "/api/items", Some("key-1"))).await.unwrap();
+    let second = send_once(&app, Method::POST, "/api/items", Some("key-1")).await;
     assert_eq!(second.status(), StatusCode::CREATED);
     assert_eq!(second.headers().get("x-custom").unwrap(), "yes");
     assert_eq!(second.headers().get("x-bee-idempotency").unwrap(), "replayed");
@@ -186,17 +196,14 @@ async fn different_keys_execute_separately() {
     let state = TestState::default();
     let app = app(state.clone(), cache());
 
-    let first =
-        app.clone().oneshot(request(Method::POST, "/api/items", Some("key-a"))).await.unwrap();
+    let first = send_once(&app, Method::POST, "/api/items", Some("key-a")).await;
     assert_eq!(body_string(first).await, "created 1");
-    let second =
-        app.clone().oneshot(request(Method::POST, "/api/items", Some("key-b"))).await.unwrap();
+    let second = send_once(&app, Method::POST, "/api/items", Some("key-b")).await;
     assert!(second.headers().get("x-bee-idempotency").is_none());
     assert_eq!(body_string(second).await, "created 2");
     assert_eq!(state.calls(), 2);
 
-    let replay =
-        app.clone().oneshot(request(Method::POST, "/api/items", Some("key-a"))).await.unwrap();
+    let replay = send_once(&app, Method::POST, "/api/items", Some("key-a")).await;
     assert_eq!(replay.headers().get("x-bee-idempotency").unwrap(), "replayed");
     assert_eq!(body_string(replay).await, "created 1");
     assert_eq!(state.calls(), 2);
@@ -216,8 +223,7 @@ async fn missing_header_and_get_requests_pass_through() {
 
     // GET bypasses idempotency, including invalid key validation.
     for _ in 0..2 {
-        let response =
-            app.clone().oneshot(request(Method::GET, "/api/read", Some("bad key"))).await.unwrap();
+        let response = send_once(&app, Method::GET, "/api/read", Some("bad key")).await;
         assert_eq!(response.status(), StatusCode::OK);
     }
     assert_eq!(state.calls(), 4);
@@ -229,8 +235,7 @@ async fn non_2xx_responses_are_not_cached() {
     let app = app(state.clone(), cache());
 
     for _ in 0..2 {
-        let response =
-            app.clone().oneshot(request(Method::POST, "/api/fail", Some("key-1"))).await.unwrap();
+        let response = send_once(&app, Method::POST, "/api/fail", Some("key-1")).await;
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert!(response.headers().get("x-bee-idempotency").is_none());
         assert_eq!(body_string(response).await, "boom");
@@ -245,8 +250,7 @@ async fn invalid_key_returns_400_without_running_handler() {
     let long = "x".repeat(129);
 
     for invalid in ["", "bad key", "bad/key", long.as_str()] {
-        let response =
-            app.clone().oneshot(request(Method::POST, "/api/items", Some(invalid))).await.unwrap();
+        let response = send_once(&app, Method::POST, "/api/items", Some(invalid)).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{invalid:?}");
     }
     assert_eq!(state.calls(), 0);
@@ -260,12 +264,11 @@ async fn concurrent_duplicate_gets_409_until_first_completes() {
 
     let first_app = app.clone();
     let first = tokio::spawn(async move {
-        first_app.oneshot(request(Method::POST, "/api/items", Some("key-1"))).await.unwrap()
+        send_once(&first_app, Method::POST, "/api/items", Some("key-1")).await
     });
     state.entered.notified().await;
 
-    let second =
-        app.clone().oneshot(request(Method::POST, "/api/items", Some("key-1"))).await.unwrap();
+    let second = send_once(&app, Method::POST, "/api/items", Some("key-1")).await;
     assert_eq!(second.status(), StatusCode::CONFLICT);
     assert_eq!(second.headers().get("x-bee-idempotency").unwrap(), "in-progress");
     assert_eq!(state.calls(), 1);
@@ -277,8 +280,7 @@ async fn concurrent_duplicate_gets_409_until_first_completes() {
     assert_eq!(state.calls(), 1);
 
     state.set_block(false);
-    let retry =
-        app.clone().oneshot(request(Method::POST, "/api/items", Some("key-1"))).await.unwrap();
+    let retry = send_once(&app, Method::POST, "/api/items", Some("key-1")).await;
     assert_eq!(retry.status(), StatusCode::CREATED);
     assert_eq!(retry.headers().get("x-bee-idempotency").unwrap(), "replayed");
     assert_eq!(body_string(retry).await, "created 1");
@@ -290,27 +292,22 @@ async fn same_key_on_other_path_or_method_is_independent() {
     let state = TestState::default();
     let app = app(state.clone(), cache());
 
-    let items =
-        app.clone().oneshot(request(Method::POST, "/api/items", Some("key-1"))).await.unwrap();
+    let items = send_once(&app, Method::POST, "/api/items", Some("key-1")).await;
     assert_eq!(body_string(items).await, "created 1");
-
-    let other =
-        app.clone().oneshot(request(Method::POST, "/api/other", Some("key-1"))).await.unwrap();
+    let other = send_once(&app, Method::POST, "/api/other", Some("key-1")).await;
     assert!(other.headers().get("x-bee-idempotency").is_none());
     assert_eq!(body_string(other).await, "created 2");
 
-    let put = app.clone().oneshot(request(Method::PUT, "/api/items", Some("key-1"))).await.unwrap();
+    let put = send_once(&app, Method::PUT, "/api/items", Some("key-1")).await;
     assert!(put.headers().get("x-bee-idempotency").is_none());
     assert_eq!(body_string(put).await, "created 3");
     assert_eq!(state.calls(), 3);
 
-    let items_replay =
-        app.clone().oneshot(request(Method::POST, "/api/items", Some("key-1"))).await.unwrap();
+    let items_replay = send_once(&app, Method::POST, "/api/items", Some("key-1")).await;
     assert_eq!(items_replay.headers().get("x-bee-idempotency").unwrap(), "replayed");
     assert_eq!(body_string(items_replay).await, "created 1");
 
-    let put_replay =
-        app.clone().oneshot(request(Method::PUT, "/api/items", Some("key-1"))).await.unwrap();
+    let put_replay = send_once(&app, Method::PUT, "/api/items", Some("key-1")).await;
     assert_eq!(put_replay.headers().get("x-bee-idempotency").unwrap(), "replayed");
     assert_eq!(body_string(put_replay).await, "created 3");
     assert_eq!(state.calls(), 3);
@@ -321,11 +318,9 @@ async fn body_over_max_body_is_not_cached() {
     let state = TestState::default();
     let app = build_app(state.clone(), IdempotencyConfig::new(cache()).max_body(8));
 
-    let first =
-        app.clone().oneshot(request(Method::POST, "/api/large", Some("key-1"))).await.unwrap();
+    let first = send_once(&app, Method::POST, "/api/large", Some("key-1")).await;
     assert_eq!(body_string(first).await.len(), 64);
-    let second =
-        app.clone().oneshot(request(Method::POST, "/api/large", Some("key-1"))).await.unwrap();
+    let second = send_once(&app, Method::POST, "/api/large", Some("key-1")).await;
     assert!(second.headers().get("x-bee-idempotency").is_none());
     assert_eq!(body_string(second).await.len(), 64);
     assert_eq!(state.calls(), 2);
@@ -339,15 +334,14 @@ async fn dropped_in_flight_request_releases_guard() {
 
     let timed = tokio::time::timeout(
         Duration::from_millis(50),
-        app.clone().oneshot(request(Method::POST, "/api/items", Some("drop-key"))),
+        send_once(&app, Method::POST, "/api/items", Some("drop-key")),
     )
     .await;
     assert!(timed.is_err());
     assert_eq!(state.calls(), 1);
 
     state.set_block(false);
-    let retry =
-        app.clone().oneshot(request(Method::POST, "/api/items", Some("drop-key"))).await.unwrap();
+    let retry = send_once(&app, Method::POST, "/api/items", Some("drop-key")).await;
     assert_eq!(retry.status(), StatusCode::CREATED);
     assert!(retry.headers().get("x-bee-idempotency").is_none());
     assert_eq!(body_string(retry).await, "created 2");
@@ -386,12 +380,10 @@ async fn cache_errors_degrade_to_passthrough() {
     let state = TestState::default();
     let app = app(state.clone(), Arc::new(FailingCache));
 
-    let first =
-        app.clone().oneshot(request(Method::POST, "/api/items", Some("key-1"))).await.unwrap();
+    let first = send_once(&app, Method::POST, "/api/items", Some("key-1")).await;
     assert_eq!(first.status(), StatusCode::CREATED);
     assert_eq!(body_string(first).await, "created 1");
-    let second =
-        app.clone().oneshot(request(Method::POST, "/api/items", Some("key-1"))).await.unwrap();
+    let second = send_once(&app, Method::POST, "/api/items", Some("key-1")).await;
     assert_eq!(second.status(), StatusCode::CREATED);
     assert_eq!(body_string(second).await, "created 2");
     assert_eq!(state.calls(), 2);
@@ -423,34 +415,41 @@ async fn identity_headers_and_body_scope_the_key() {
     let body_replay = send(&app, Some("k"), &[], "one").await;
     assert_eq!(body_replay.headers().get("x-bee-idempotency").unwrap(), "replayed");
     assert_eq!(body_string(body_replay).await, "created 5");
-    assert_eq!(state.calls(), 6);
+    let accept_a = send(&app, Some("k"), &[("accept", "application/json")], "").await;
+    assert_eq!(body_string(accept_a).await, "created 7");
+    let accept_b = send(&app, Some("k"), &[("accept", "text/plain")], "").await;
+    assert!(accept_b.headers().get("x-bee-idempotency").is_none());
+    assert_eq!(body_string(accept_b).await, "created 8");
+    let ct_a = send(&app, Some("k"), &[("content-type", "application/json")], "").await;
+    assert_eq!(body_string(ct_a).await, "created 9");
+    let ct_b = send(&app, Some("k"), &[("content-type", "text/plain")], "").await;
+    assert!(ct_b.headers().get("x-bee-idempotency").is_none());
+    assert_eq!(body_string(ct_b).await, "created 10");
+    assert_eq!(state.calls(), 10);
 }
 
 #[tokio::test]
-async fn set_cookie_and_vary_responses_are_not_cached() {
+async fn uncacheable_response_headers_pass_through() {
     let state = TestState::default();
     let app = app(state.clone(), cache());
-    for uri in ["/api/cookie", "/api/vary"] {
+    for uri in ["/api/cookie", "/api/vary", "/api/cc1", "/api/cc2", "/api/cc3"] {
         for _ in 0..2 {
-            let response =
-                app.clone().oneshot(request(Method::POST, uri, Some("k"))).await.unwrap();
+            let response = send_once(&app, Method::POST, uri, Some("k")).await;
             assert_eq!(response.status(), StatusCode::OK);
             assert!(response.headers().get("x-bee-idempotency").is_none(), "{uri}");
         }
     }
-    assert_eq!(state.calls(), 4);
+    assert_eq!(state.calls(), 10);
 }
 
 #[tokio::test]
 async fn hop_by_hop_headers_are_stripped_on_replay() {
     let state = TestState::default();
     let app = app(state.clone(), cache());
-    let first =
-        app.clone().oneshot(request(Method::POST, "/api/headers", Some("k"))).await.unwrap();
+    let first = send_once(&app, Method::POST, "/api/headers", Some("k")).await;
     assert_eq!(first.headers().get("content-length").unwrap(), "999");
     assert_eq!(body_string(first).await, "replay-me");
-    let replay =
-        app.clone().oneshot(request(Method::POST, "/api/headers", Some("k"))).await.unwrap();
+    let replay = send_once(&app, Method::POST, "/api/headers", Some("k")).await;
     assert_eq!(replay.headers().get("x-bee-idempotency").unwrap(), "replayed");
     assert_eq!(replay.headers().get("x-custom").unwrap(), "yes");
     assert_eq!(replay.headers().get("content-type").unwrap(), "text/plain");
@@ -458,6 +457,7 @@ async fn hop_by_hop_headers_are_stripped_on_replay() {
     // Stale handler length is stripped; axum recomputes it from the stored body.
     assert_eq!(replay.headers().get("content-length").unwrap(), "9");
     assert!(replay.headers().get("date").is_none());
+    assert!(replay.headers().get("age").is_none());
     assert_eq!(body_string(replay).await, "replay-me");
     assert_eq!(state.calls(), 1);
 }
@@ -487,11 +487,10 @@ async fn cache_timeout_degrades_and_releases_guard() {
         IdempotencyConfig::new(Arc::new(HangingCache)).cache_timeout(Duration::from_millis(20));
     let app = build_app(state.clone(), config);
     for expected in ["created 1", "created 2"] {
-        let call = app.clone().oneshot(request(Method::POST, "/api/items", Some("k")));
+        let call = send_once(&app, Method::POST, "/api/items", Some("k"));
         let response = tokio::time::timeout(Duration::from_secs(2), call)
             .await
-            .expect("cache timeout should bound cache I/O")
-            .unwrap();
+            .expect("cache timeout should bound cache I/O");
         assert_eq!(response.status(), StatusCode::CREATED);
         assert_eq!(body_string(response).await, expected);
     }

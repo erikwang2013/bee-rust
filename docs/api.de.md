@@ -143,9 +143,9 @@ Cache-Vertrag:
 
 ### Idempotenz / Replay
 
-`Router::idempotency(IdempotencyConfig::new(cache))` ist eine Opt-in-Middleware für Nicht-`GET`/`HEAD`-Anfragen mit `Idempotency-Key`-Header; Anfragen ohne diesen Header laufen unverändert durch. Schlüssel werden an der Grenze validiert: 1–128 ASCII-alphanumerische Zeichen oder `-_.`; ungültige Schlüssel liefern `400`, ohne den Handler auszuführen. Der Cache-Schlüssel ist ein opaker Hash aus Methode, Pfad/Query, `Host`, `Authorization`, `Cookie`, Idempotenzschlüssel und Request-Body.
+`Router::idempotency(IdempotencyConfig::new(cache))` ist eine Opt-in-Middleware für Nicht-`GET`/`HEAD`-Anfragen mit `Idempotency-Key`-Header; Anfragen ohne diesen Header laufen unverändert durch. Schlüssel werden an der Grenze validiert: 1–128 ASCII-alphanumerische Zeichen oder `-_.`; ungültige Schlüssel liefern `400`, ohne den Handler auszuführen. Der Cache-Schlüssel ist ein opaker Hash aus Methode, Pfad/Query, `Host`, `Authorization`, `Cookie`, `Accept`, `Content-Type`, Idempotenzschlüssel und Request-Body.
 
-Der Request-Body wird zum Hashen gepuffert, bis `max_request_body` (Standard 2 MiB), und unverändert an den Handler weitergereicht; zu große oder unlesbare Bodies liefern `413` mit `x-bee-idempotency: body-too-large`, ohne den Handler auszuführen. Abgeschlossene `2xx`-Antworten mit exakter Body-Größe ≤ `max_body` (Standard 1 MiB) werden für `ttl` (Standard 24h) gespeichert; Antworten mit `Set-Cookie` oder `Vary` werden nicht gecacht. Vor dem Speichern werden Hop-by-Hop-Header, `Content-Length` und `Date` entfernt; beim Replay werden Body und Header rekonstruiert und `x-bee-idempotency: replayed` ergänzt. Eine doppelte Anfrage für einen bereits laufenden Schlüssel im selben Prozess liefert `409` mit `x-bee-idempotency: in-progress`; ein RAII-Guard gibt den Schlüssel bei Abschluss, Panic oder Drop frei. Cache-get/set sind durch `cache_timeout` (Standard 2s; get-Timeout/-Fehler gilt als Miss, set-Timeout/-Fehler überspringt das Caching) begrenzt. Die Schicht liegt innerhalb des 30s-Timeouts des Routers, `latency` bleibt ganz außen.
+Der Request-Body wird zum Hashen gepuffert, bis `max_request_body` (Standard 2 MiB), und unverändert an den Handler weitergereicht; zu große oder unlesbare Bodies liefern `413` mit `x-bee-idempotency: body-too-large`, ohne den Handler auszuführen. Abgeschlossene `2xx`-Antworten mit exakter Body-Größe ≤ `max_body` (Standard 1 MiB) werden für `ttl` (Standard 24h) gespeichert; Antworten mit `Set-Cookie` oder `Vary` werden nicht gecacht, ebenso Antworten, deren `Cache-Control` eine `no-store`-, `private`- oder `no-cache`-Direktive enthält. Vor dem Speichern werden Hop-by-Hop-Header, `Content-Length`, `Date` und `Age` entfernt; beim Replay werden Body und Header rekonstruiert und `x-bee-idempotency: replayed` ergänzt. Beim Dekodieren werden gecachte Einträge mit `Set-Cookie` oder `Vary` abgelehnt und als Miss behandelt. Eine doppelte Anfrage für einen bereits laufenden Schlüssel im selben Prozess liefert `409` mit `x-bee-idempotency: in-progress`; ein RAII-Guard gibt den Schlüssel bei Abschluss, Panic oder Drop frei. Cache-get/set sind durch `cache_timeout` (Standard 2s; get-Timeout/-Fehler gilt als Miss, set-Timeout/-Fehler überspringt das Caching) begrenzt. Die Schicht liegt innerhalb des 30s-Timeouts des Routers, `latency` bleibt ganz außen.
 
 Konfigurations-Builder: `.ttl(Duration)` (≥ 1s), `.max_body(usize)`, `.max_request_body(usize)`, `.cache_timeout(Duration)` (> 0).
 
@@ -166,7 +166,7 @@ let app = Router::new()
     .ns("/api", |ns| ns.post("/orders", create_order));
 ```
 
-> Einschränkung: Der Schutz gegen doppelte laufende Anfragen gilt pro Prozess; prozessübergreifende Duplikate mit gemeinsamem Cache können konkurrieren (gemeinsamen Lock oder Routing nach Schlüssel verwenden). Nur `2xx`-Antworten ohne `Set-Cookie`/`Vary` werden gecacht.
+> Einschränkung: Der Schutz gegen doppelte laufende Anfragen gilt pro Prozess; prozessübergreifende Duplikate mit gemeinsamem Cache können konkurrieren (gemeinsamen Lock oder Routing nach Schlüssel verwenden). Nur `2xx`-Antworten ohne `Set-Cookie`/`Vary` und ohne `no-store`-/`private`-/`no-cache`-Direktive in `Cache-Control` werden gecacht.
 
 ## Sicherheitserkennung (`security`-Feature)
 
@@ -483,7 +483,7 @@ let v = cache.get("k").await?;
 
 `get_or_load(key, ttl, loader)` erwartet einen Loader mit Rückgabe `Future<Output = Result<Option<Vec<u8>>, CacheError>>`. Pro Schlüssel läuft in einem Prozess ein Singleflight (Cache-Breakdown): gleichzeitige Aufrufer desselben Schlüssels führen nur einen Loader aus und teilen sich das Ergebnis; `Ok(None)` speichert einen Negativ-Marker für `negative_ttl` (Cache-Penetration); positive und negative TTLs erhalten ± Jitter (Cache-Avalanche); Cache-Fehler degradieren zum Loader (get-Fehler gelten als Miss, set/delete-Fehler werden ignoriert). Wird der Leader abgebrochen, werden Wartende geweckt und der In-Flight-Slot geleert; `Err` wird nicht gecacht und an Leader und Wartende propagiert.
 
-`invalidate(key)` löscht Wert und Negativ-Marker (ignoriert `NotFound`, propagiert andere Fehler) und erhöht eine Epoche, damit konkurrierende Ladevorgänge keine veralteten Ergebnisse speichern.
+Cache-Schreibvorgänge und `invalidate(key)` werden pro Schlüssel serialisiert (gestreifte Async-Locks); `invalidate(key)` löscht Wert und Negativ-Marker (ignoriert `NotFound`, propagiert andere Fehler) und zieht den laufenden Singleflight für den Schlüssel zurück, sodass Wartende erneut versuchen und Aufrufer nach der Invalidierung frisch laden. Ein konkurrierender Store kann keine veralteten Daten zurückschreiben, und unbeteiligte Schlüssel werden nicht unterdrückt.
 
 Reservierte Schlüssel-Namensräume: `bee:protect:val:<key>` / `bee:protect:neg:<key>` (rohe Cache-Nutzer, Sessions und latency bleiben unberührt).
 
@@ -504,7 +504,7 @@ let value = protected
 protected.invalidate("user:42").await?;
 ```
 
-> Einschränkung: Singleflight gilt pro Prozess; über Instanzen hinweg `RedisLock` oder Sticky-Routing verwenden. Die Invalidate-Epoche ist ebenfalls pro Prozess.
+> Einschränkung: Singleflight und Per-Key-Serialisierungszustand gelten pro Prozess; über Instanzen hinweg `RedisLock` oder Sticky-Routing verwenden.
 
 **Suchmaschine (implementiert, opt-in):**
 ```rust

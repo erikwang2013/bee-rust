@@ -57,8 +57,8 @@ window.BeeData = {
     },
     {
       version: '1.8', date: '2026-12', pet: 'joy',
-      zh: { title: '缓存三防、事务与幂等', desc: 'ProtectedCache 单飞/负缓存/TTL 抖动/epoch 失效，CheckedConn 实现 Db 并支持事务内查询与 drop 回滚，bee_router 幂等回放中间件。' },
-      en: { title: 'Cache guards, transactions, and idempotency', desc: 'ProtectedCache singleflight/negative cache/TTL jitter/epoch invalidation, CheckedConn implements Db with in-transaction queries and drop rollback, and bee_router idempotent replay middleware.' }
+      zh: { title: '缓存三防、事务与幂等', desc: 'ProtectedCache 单飞/负缓存/TTL 抖动/按 key 串行化失效（终止在途 singleflight），CheckedConn 实现 Db 并支持事务内查询与 drop 回滚，bee_router 幂等回放中间件。' },
+      en: { title: 'Cache guards, transactions, and idempotency', desc: 'ProtectedCache singleflight/negative cache/TTL jitter/per-key serialized invalidation (retires in-flight singleflight), CheckedConn implements Db with in-transaction queries and drop rollback, and bee_router idempotent replay middleware.' }
     }
   ]
 };

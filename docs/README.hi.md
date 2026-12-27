@@ -193,7 +193,7 @@ MVC कंट्रोलर: `Controller` trait + `Context`, रूट ने�
 - रीडायरेक्ट / रोकना: `ctx.redirect()` / `ctx.abort()`
 - सत्र और पैरामीटर: `ctx.session` / `ctx.session_mut()`
 - लेटेंसी बजट (वैकल्पिक): `Router::latency(LatencyConfig::new(cache))` GET/HEAD को डिफ़ॉल्ट 6 ms का कुल बजट देता है (4 ms हैंडलर + 2 ms कैश-फ़ॉलबैक आरक्षित); सार्वजनिक प्रतिक्रियाएँ कैश की जाती हैं और टाइमआउट पर `X-Bee-Cache: stale` के साथ दोबारा भेजी जाती हैं, अन्यथा अनुरोध 504 लौटाता है। लिखने के संचालन 30 s टाइमआउट बनाए रखते हैं; `LatencyStats` P50/P99 उजागर करता है।
-- इडेम्पोटेंट रीप्ले (वैकल्पिक): `Router::idempotency(IdempotencyConfig::new(cache))` गैर-GET/HEAD अनुरोधों पर `Idempotency-Key` की माँग करता है (1–128 ASCII अल्फ़ान्यूमेरिक या `-_.`, अन्यथा 400); हैश की गई कुंजी का स्कोप method, path, `Host`, `Authorization`, `Cookie` और body से तय होता है; पूर्ण 2xx प्रतिक्रियाएँ (≤ 1 MiB) `X-Bee-Idempotency: replayed` के साथ दोबारा भेजी जाती हैं, बड़े अनुरोध body पर 413, और प्रक्रिया के भीतर चल रहे डुप्लिकेट पर 409 `in-progress`; कैश I/O की टाइमआउट सीमा 2 s है।
+- इडेम्पोटेंट रीप्ले (वैकल्पिक): `Router::idempotency(IdempotencyConfig::new(cache))` गैर-GET/HEAD अनुरोधों पर `Idempotency-Key` की माँग करता है (1–128 ASCII अल्फ़ान्यूमेरिक या `-_.`, अन्यथा 400); हैश की गई कुंजी का स्कोप method, path, `Host`, `Authorization`, `Cookie`, `Accept`, `Content-Type` और body से तय होता है; पूर्ण 2xx प्रतिक्रियाएँ (≤ 1 MiB) `X-Bee-Idempotency: replayed` के साथ दोबारा भेजी जाती हैं और दोबारा भेजते समय `Age` हटा दिया जाता है; जिन प्रतिक्रियाओं के `Cache-Control` में `no-store` / `private` / `no-cache` होता है वे कैश नहीं की जातीं; बड़े अनुरोध body पर 413, और प्रक्रिया के भीतर चल रहे डुप्लिकेट पर 409 `in-progress`; कैश I/O की टाइमआउट सीमा 2 s है।
 
 ### सुरक्षा जाँच (`security` feature)
 
@@ -213,7 +213,7 @@ let security = SecurityFilter::new();  // सभी 32 डिटेक्टर 
 
 ### स्टोरेज इंजन
 
-KV / Cache (Redis / Memcached), खोज इंजन (Elasticsearch / OpenSearch / ClickHouse), ग्राफ़ डेटाबेस (Neo4j / NebulaGraph / ArangoDB), टाइम-सीरीज़ डेटाबेस (InfluxDB / IoTDB / QuestDB) के लिए एकीकृत trait अमूर्तता, ड्राइवर feature gate के पीछे संकलित होते हैं। Redis बैकएंड वास्तविक कनेक्शन पूल (`deadpool-redis`) का उपयोग करते हैं, और `bee_kv::RedisLock` वितरित लॉक प्रदान करता है (`SET NX PX` अधिग्रहण + Lua रिलीज़, सीमित `acquire` प्रतीक्षा, और `try_lock_with_watchdog` स्वतः नवीनीकरण)। Redis पूल `status()` / `RedisPoolStatus` और कॉन्फ़िगर करने योग्य प्रतिक्रिया टाइमआउट वाला `RedisOptions` उजागर करते हैं; `redis-tls` `rediss://` और URL में ACL क्रेडेंशियल सक्षम करता है; `redis-sentinel` / `redis-cluster` Sentinel और Cluster KV/कैश बैकएंड जोड़ते हैं। पहला Sentinel URL master कनेक्शन के ACL क्रेडेंशियल, डेटाबेस, प्रोटोकॉल और TLS भी प्रदान करता है; पूल किए गए कनेक्शन अब भी भूमिका जाँच के बिना PING द्वारा पुनर्चक्रित होते हैं, इसलिए पदावनत पुराना master यदि पहुँच योग्य रहता है तो सेवा देता रह सकता है। Cluster कमांड प्रतिक्रिया टाइमआउट से सीमित नहीं हैं। `bee_cache::ProtectedCache` कैश में cache-aside `get_or_load(key, ttl, loader)` जोड़ता है — प्रति-कुंजी प्रक्रिया-स्थानीय singleflight (breakdown से सुरक्षा), नेगेटिव कैशिंग (`negative_ttl`, डिफ़ॉल्ट 30 s, penetration से सुरक्षा), TTL जिटर (`ttl_jitter`, डिफ़ॉल्ट ±10%, avalanche से सुरक्षा) और epoch जाँच वाला `invalidate(key)`; यह `bee:protect:val:` / `bee:protect:neg:` नेमस्पेस आरक्षित रखता है। singleflight केवल प्रक्रिया के भीतर है — कई इंस्टेंस के लिए `RedisLock` उपयोग करें।
+KV / Cache (Redis / Memcached), खोज इंजन (Elasticsearch / OpenSearch / ClickHouse), ग्राफ़ डेटाबेस (Neo4j / NebulaGraph / ArangoDB), टाइम-सीरीज़ डेटाबेस (InfluxDB / IoTDB / QuestDB) के लिए एकीकृत trait अमूर्तता, ड्राइवर feature gate के पीछे संकलित होते हैं। Redis बैकएंड वास्तविक कनेक्शन पूल (`deadpool-redis`) का उपयोग करते हैं, और `bee_kv::RedisLock` वितरित लॉक प्रदान करता है (`SET NX PX` अधिग्रहण + Lua रिलीज़, सीमित `acquire` प्रतीक्षा, और `try_lock_with_watchdog` स्वतः नवीनीकरण)। Redis पूल `status()` / `RedisPoolStatus` और कॉन्फ़िगर करने योग्य प्रतिक्रिया टाइमआउट वाला `RedisOptions` उजागर करते हैं; `redis-tls` `rediss://` और URL में ACL क्रेडेंशियल सक्षम करता है; `redis-sentinel` / `redis-cluster` Sentinel और Cluster KV/कैश बैकएंड जोड़ते हैं। पहला Sentinel URL master कनेक्शन के ACL क्रेडेंशियल, डेटाबेस, प्रोटोकॉल और TLS भी प्रदान करता है; पूल किए गए कनेक्शन अब भी भूमिका जाँच के बिना PING द्वारा पुनर्चक्रित होते हैं, इसलिए पदावनत पुराना master यदि पहुँच योग्य रहता है तो सेवा देता रह सकता है। Cluster कमांड प्रतिक्रिया टाइमआउट से सीमित नहीं हैं। `bee_cache::ProtectedCache` कैश में cache-aside `get_or_load(key, ttl, loader)` जोड़ता है — प्रति-कुंजी प्रक्रिया-स्थानीय singleflight (breakdown से सुरक्षा), नेगेटिव कैशिंग (`negative_ttl`, डिफ़ॉल्ट 30 s, penetration से सुरक्षा), TTL जिटर (`ttl_jitter`, डिफ़ॉल्ट ±10%, avalanche से सुरक्षा) और प्रति-कुंजी कैश लेखन के साथ क्रमबद्ध `invalidate(key)`, जो चल रहे किसी भी singleflight को समाप्त करता है और अमान्यकरण के बाद कॉलर को ताज़ा डेटा दोबारा लोड कराता है, जबकि असंबंधित कुंजियाँ अप्रभावित रहती हैं; यह `bee:protect:val:` / `bee:protect:neg:` नेमस्पेस आरक्षित रखता है। singleflight केवल प्रक्रिया के भीतर है — कई इंस्टेंस के लिए `RedisLock` उपयोग करें।
 
 ### Session, लॉग, टेम्पलेट
 
@@ -266,7 +266,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.8.0", features = ["full"] }
+bee_rust = { version = "1.8.1", features = ["full"] }
 ```
 
 ## तकनीकी विवरण
@@ -300,14 +300,14 @@ bee_rust = { version = "1.8.0", features = ["full"] }
 | Crate | कार्य | Beego समकक्ष |
 |-------|------|-----------|
 | `bee_rust` | मेटा crate, एकीकृत प्रवेश बिंदु | — |
-| `bee_router` | रूटिंग + कंट्रोलर + Context + फ़िल्टर + इडेम्पोटेंट रीप्ले | `server/web`, `context` |
+| `bee_router` | रूटिंग + कंट्रोलर + Context + फ़िल्टर + इडेम्पोटेंट रीप्ले (Cache-Control के अनुरूप) | `server/web`, `context` |
 | `bee_orm` | ORM + QuerySet + ट्रांज़ैक्शनल CheckedConn | `client/orm` |
 | `bee_kv` | KV/Cache एकीकृत अमूर्तता | `client/cache` (विस्तारित) |
 | `bee_search` | खोज/विश्लेषण इंजन | — (नया) |
 | `bee_graph` | ग्राफ़ डेटाबेस | — (नया) |
 | `bee_tsdb` | टाइम-सीरीज़ डेटाबेस | — (नया) |
 | `bee_config` | कॉन्फ़िगरेशन प्रबंधन + हॉट-अपडेट | `client/config` |
-| `bee_cache` | कैश अमूर्तता + ProtectedCache (singleflight / नेगेटिव कैश / जिटर) | `client/cache` |
+| `bee_cache` | कैश अमूर्तता + ProtectedCache (singleflight / नेगेटिव कैश / जिटर / प्रति-कुंजी क्रमबद्ध अमान्यकरण) | `client/cache` |
 | `bee_session` | Session प्रबंधन (Memory/Redis लागू; Cookie/Database योजनाबद्ध) | `server/web/session` |
 | `bee_logs` | लॉगिंग | `logs` |
 | `bee_template` | टेम्पलेट रेंडरिंग | — (वर्धित) |
@@ -315,22 +315,22 @@ bee_rust = { version = "1.8.0", features = ["full"] }
 
 ### परीक्षण कवरेज
 
-पूरे रिपॉज़िटरी में 530 परीक्षण पास:
+पूरे रिपॉज़िटरी में 539 परीक्षण पास:
 
 | Crate | परीक्षण संख्या |
 |-------|--------|
 | bee_config | 10 |
-| bee_cache | 40 |
+| bee_cache | 42 |
 | bee_template | 2 |
 | bee_logs | 3 |
 | bee_kv | 37 |
 | bee_search | 23 |
 | bee_graph | 21 |
 | bee_tsdb | 21 |
-| bee_orm | 225 |
+| bee_orm | 231 |
 | bee_orm_macro | 27 |
 | bee_session | 3 |
-| bee_router | 87 |
+| bee_router | 88 |
 | bee_cli | 31 |
 
 ## समर्थन का स्वागत है

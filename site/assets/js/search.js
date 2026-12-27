@@ -54,7 +54,7 @@
     { id: 'download', zh: '下载', en: 'Download',
       zhBody: 'crates.io、GitHub Release、docs.rs 与源码仓库。',
       enBody: 'crates.io, GitHub releases, docs.rs, and the source repository.',
-      keys: 'download crates.io github release docs.rs 1.8.0 下载' },
+      keys: 'download crates.io github release docs.rs 1.8.1 下载' },
     { id: 'support', zh: '支持项目', en: 'Support',
       zhBody: '用微信支付或支付宝支持 Bee Rust 与 Rusty。',
       enBody: 'Support Bee Rust and Rusty with WeChat Pay or Alipay.',
@@ -136,8 +136,8 @@
     }
     if (!isLog) out.push({ type: 'page', quick: true,
       title: { zh: '版本日志', en: 'Changelog' },
-      body: { zh: '从 1.0.3 到 1.8.0 的每次迭代，按版本查看新增、修复与清理。',
-        en: 'Every release from 1.0.3 to 1.8.0: additions, fixes, and cleanups.' },
+      body: { zh: '从 1.0.3 到 1.8.1 的每次迭代，按版本查看新增、修复与清理。',
+        en: 'Every release from 1.0.3 to 1.8.1: additions, fixes, and cleanups.' },
       href: is404 ? '/changelog.html' : 'changelog.html',
       keys: 'changelog release notes 版本 日志 更新' });
     for (i = 0; i < RESOURCES.length; i++) {

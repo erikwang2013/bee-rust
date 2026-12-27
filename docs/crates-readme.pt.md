@@ -17,7 +17,7 @@ Ou adicione ao `Cargo.toml`：
 
 ```toml
 [dependencies]
-bee_rust = "1.8.0"
+bee_rust = "1.8.1"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -76,7 +76,7 @@ Há um projeto totalmente executável em [examples/hello](https://github.com/eri
 Núcleo mínimo (sem ORM nem drivers de banco)：
 
 ```toml
-bee_rust = { version = "1.8.0", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.8.1", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## Sub-crates
@@ -86,11 +86,11 @@ O framework é um conjunto de crates usáveis de forma independente; `bee_rust` 
 | Crate | Função | Equivalente no Beego |
 |-------|--------------|-------------------|
 | `bee_rust` | meta-crate, ponto de entrada único | — |
-| `bee_router` | roteamento + controladores + `Context` + filtros + montagem de controladores (`Router::context` / `ns.controller`) + opções de cookie + orçamento de latência GET/HEAD opt-in + middleware de replay idempotente (`Router::idempotency(IdempotencyConfig::new(cache))`: `Idempotency-Key`, chave de cache com escopo e hash incluindo Host/Auth/Cookie/body, replay 2xx, 400/409/413, `cache_timeout`) | `server/web`, `context` |
+| `bee_router` | roteamento + controladores + `Context` + filtros + montagem de controladores (`Router::context` / `ns.controller`) + opções de cookie + orçamento de latência GET/HEAD opt-in + middleware de replay idempotente (`Router::idempotency(IdempotencyConfig::new(cache))`: `Idempotency-Key`, chave de cache com escopo e hash incluindo Host/Auth/Cookie/Accept/Content-Type/body, replay 2xx (ignora `Cache-Control` no-store/private/no-cache e remove `Age`), 400/409/413, `cache_timeout`) | `server/web`, `context` |
 | `bee_orm` | ORM + QuerySet + CRUD + pool de conexões + status do pool / medição de consultas lentas + migrações não destrutivas + relações belongs_to/has_many + sharding com chave obrigatória com `#[bee(shard_key)]` / sincronização paralela + `CheckedConn` implementa `Db` (operações de Model/QuerySet dentro de transações `begin()`; drop reverte: SQLite síncrono, PG/MySQL best-effort no runtime Tokio, fallback de reset do pool MySQL); MySQL serializa operações multi-instrução sob um único lock | `client/orm` |
 | `bee_config` | configuração + recarga a quente | `client/config` |
 | `bee_logs` | logs | `logs` |
-| `bee_cache` | abstração de cache + `ProtectedCache` cache-aside `get_or_load` com singleflight por chave, cache negativo (30s padrão), jitter de TTL (±10% padrão), época `invalidate`, namespaces `bee:protect:` reservados | `client/cache` |
+| `bee_cache` | abstração de cache + `ProtectedCache` cache-aside `get_or_load` com singleflight por chave, cache negativo (30s padrão), jitter de TTL (±10% padrão), `invalidate` serializado por chave (aposenta o singleflight em andamento em vez da época), namespaces `bee:protect:` reservados | `client/cache` |
 | `bee_session` | gerenciamento de sessão (Memory/Redis implementado; Cookie/Database planejado) | `server/web/session` |
 | `bee_template` | renderização de templates | — (estendido) |
 | `bee_kv` | abstração de KV/cache + pool Redis real e lock + status / timeout configurável / watchdog / acquire com espera limitada / TLS·ACL / Sentinel·Cluster | `client/cache` (estendido) |
@@ -102,7 +102,7 @@ O framework é um conjunto de crates usáveis de forma independente; `bee_rust` 
 Eles também podem ser usados separadamente — por exemplo, apenas um cliente Elasticsearch：
 
 ```toml
-bee_search = { version = "1.8.0", features = ["elasticsearch"] }
+bee_search = { version = "1.8.1", features = ["elasticsearch"] }
 ```
 
 ## Bancos de dados suportados
