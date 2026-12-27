@@ -4,6 +4,12 @@
 
 > Versionierung: Solange das Projekt 1.x ist, können Minor-Releases API-brechende Änderungen enthalten; pinnen Sie eine exakte Version, wenn Sie `OrmError` erschöpfend matchen. Siehe 1.3.0 und 1.6.0.
 
+## [1.8.1] — 2026-12-28
+
+### Behoben
+- `bee_cache`: `ProtectedCache` serialisiert jetzt Cache-Schreibvorgänge und `invalidate(key)` pro Key; eine Invalidierung beendet ein laufendes Singleflight und sorgt dafür, dass danach eintreffende Aufrufer einen frischen Ladevorgang starten, sodass eine konkurrierende Speicherung keine veralteten Daten zurückschreiben kann und unabhängige Keys nicht mehr unterdrückt werden.
+- `bee_router`: Die Idempotenz-Middleware cached keine Antworten mit `Cache-Control: no-store` / `private` / `no-cache` mehr, nimmt `Accept` und `Content-Type` in den abgegrenzten Cache-Key auf, entfernt `Age` aus gespeicherten Antworten und lehnt gecachte Einträge mit `Set-Cookie` oder `Vary` ab.
+
 ## [1.8.0] — 2026-12-28
 
 ### Neu hinzugefügt

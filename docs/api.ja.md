@@ -143,9 +143,9 @@ async fn feed() -> impl IntoResponse {
 
 ### 冪等性 / リプレイ
 
-`Router::idempotency(IdempotencyConfig::new(cache))` は `Idempotency-Key` ヘッダを持つ非 `GET`/`HEAD` リクエスト向けの opt-in ミドルウェアです。ヘッダのないリクエストはそのまま通ります。キーは境界で検証され、1〜128 文字の ASCII 英数字または `-_.` のみ有効です。不正なキーはハンドラを実行せず `400` を返します。キャッシュキーはメソッド、パス/クエリ、`Host`、`Authorization`、`Cookie`、冪等キー、リクエストボディから計算される不透明なハッシュです。
+`Router::idempotency(IdempotencyConfig::new(cache))` は `Idempotency-Key` ヘッダを持つ非 `GET`/`HEAD` リクエスト向けの opt-in ミドルウェアです。ヘッダのないリクエストはそのまま通ります。キーは境界で検証され、1〜128 文字の ASCII 英数字または `-_.` のみ有効です。不正なキーはハンドラを実行せず `400` を返します。キャッシュキーはメソッド、パス/クエリ、`Host`、`Authorization`、`Cookie`、`Accept`、`Content-Type`、冪等キー、リクエストボディから計算される不透明なハッシュです。
 
-リクエストボディはハッシュ計算のため `max_request_body`（既定 2 MiB）までバッファされ、そのままハンドラへ渡されます。上限超過や読み取り失敗はハンドラを実行せず `413` と `x-bee-idempotency: body-too-large` を返します。完了した `2xx` レスポンスでボディの正確なサイズが `max_body`（既定 1 MiB）以下なら `ttl`（既定 24h）保存されます。`Set-Cookie` または `Vary` を含むレスポンスはキャッシュされません。保存前に hop-by-hop ヘッダ、`Content-Length`、`Date` を除去し、リプレイ時はボディとヘッダを再構築して `x-bee-idempotency: replayed` を付与します。同一プロセス内で実行中のキーに重複リクエストが来ると、`409` と `x-bee-idempotency: in-progress` を返します。RAII ガードが完了・panic・drop 時にキーを解放します。キャッシュの get/set は `cache_timeout`（既定 2s）で制限されます（get のタイムアウト/エラーはミス扱い、set のタイムアウト/エラーはキャッシュをスキップ）。このレイヤーはルーターの 30s タイムアウト内にあり、`latency` は引き続き最外層です。
+リクエストボディはハッシュ計算のため `max_request_body`（既定 2 MiB）までバッファされ、そのままハンドラへ渡されます。上限超過や読み取り失敗はハンドラを実行せず `413` と `x-bee-idempotency: body-too-large` を返します。完了した `2xx` レスポンスでボディの正確なサイズが `max_body`（既定 1 MiB）以下なら `ttl`（既定 24h）保存されます。`Set-Cookie` または `Vary` を含むレスポンス、および `Cache-Control` に `no-store`・`private`・`no-cache` ディレクティブを含むレスポンスはキャッシュされません。保存前に hop-by-hop ヘッダ、`Content-Length`、`Date`、`Age` を除去し、リプレイ時はボディとヘッダを再構築して `x-bee-idempotency: replayed` を付与します。デコード時は `Set-Cookie` や `Vary` を含むキャッシュエントリを拒否し、ミスとして扱います。同一プロセス内で実行中のキーに重複リクエストが来ると、`409` と `x-bee-idempotency: in-progress` を返します。RAII ガードが完了・panic・drop 時にキーを解放します。キャッシュの get/set は `cache_timeout`（既定 2s）で制限されます（get のタイムアウト/エラーはミス扱い、set のタイムアウト/エラーはキャッシュをスキップ）。このレイヤーはルーターの 30s タイムアウト内にあり、`latency` は引き続き最外層です。
 
 設定ビルダー：`.ttl(Duration)`（1s 以上）、`.max_body(usize)`、`.max_request_body(usize)`、`.cache_timeout(Duration)`（0 より大きい）。
 
@@ -166,7 +166,7 @@ let app = Router::new()
     .ns("/api", |ns| ns.post("/orders", create_order));
 ```
 
-> 制限：重複実行中のガードはプロセス単位です。キャッシュを共有する複数プロセス間の重複は競合し得ます（共有ロックかキーによるルーティングを使用）。キャッシュされるのは `Set-Cookie`/`Vary` のない `2xx` レスポンスのみです。
+> 制限：重複実行中のガードはプロセス単位です。キャッシュを共有する複数プロセス間の重複は競合し得ます（共有ロックかキーによるルーティングを使用）。キャッシュされるのは `Set-Cookie`/`Vary` がなく、`Cache-Control` に `no-store`/`private`/`no-cache` ディレクティブもない `2xx` レスポンスのみです。
 
 ## セキュリティ検知（`security` feature）
 
@@ -483,7 +483,7 @@ let v = cache.get("k").await?;
 
 `get_or_load(key, ttl, loader)` の loader は `Future<Output = Result<Option<Vec<u8>>, CacheError>>` を返します。キーごとのプロセス内 singleflight（breakdown 対策）により同一キーの同時呼び出しは 1 回の loader 実行を共有します；`Ok(None)` は `negative_ttl` のネガティブマーカーを保存（penetration 対策）；正・負 TTL には ± jitter を付与（avalanche 対策）；キャッシュエラーは loader へフォールバックします（get エラーはミス、set/delete エラーは無視）。リーダーのキャンセルは待機者を起こし in-flight スロットを解放します；`Err` はキャッシュされず、リーダーと待機者の両方に伝播します。
 
-`invalidate(key)` は値とネガティブマーカーを削除し（`NotFound` は無視、その他のエラーは伝播）、epoch を進めて競合中のロードが古い結果を保存しないようにします。
+キャッシュへの保存と `invalidate(key)` はキーごとに直列化されます（ストライプ化された非同期ロック）；`invalidate(key)` は値とネガティブマーカーを削除し（`NotFound` は無視、その他のエラーは伝播）、そのキーの進行中 singleflight を退役させるため、待機者は再試行し、無効化後に到着した呼び出しは新たにロードします。競合する保存が古いデータを書き戻すことはなく、無関係なキーは抑制されません。
 
 予約キー名前空間：`bee:protect:val:<key>` / `bee:protect:neg:<key>`（生キャッシュの利用者、Session、latency には影響しません）。
 
@@ -504,7 +504,7 @@ let value = protected
 protected.invalidate("user:42").await?;
 ```
 
-> 制限：singleflight はプロセス単位です。複数インスタンスでは `RedisLock` かスティッキールーティングを使用してください。invalidate の epoch もプロセス単位です。
+> 制限：singleflight とキーごとの直列化状態はプロセス単位です。複数インスタンスでは `RedisLock` かスティッキールーティングを使用してください。
 
 **検索エンジン（実装済み、opt-in）：**
 ```rust

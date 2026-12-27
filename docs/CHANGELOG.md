@@ -4,6 +4,12 @@
 
 > Versioning: while the project is 1.x, minor releases may include API-breaking changes; pin an exact version if you match `OrmError` exhaustively. See 1.3.0 and 1.6.0.
 
+## [1.8.1] — 2026-12-28
+
+### Fixed
+- `bee_cache`: `ProtectedCache` now serializes cache stores and `invalidate(key)` per key; invalidation retires an in-flight singleflight and makes callers arriving after it start a fresh load, so a racing store cannot write stale data back and unrelated keys are no longer suppressed.
+- `bee_router`: idempotency no longer caches responses carrying `Cache-Control: no-store` / `private` / `no-cache`, includes `Accept` and `Content-Type` in the scoped cache key, strips `Age` from stored responses, and rejects cached entries containing `Set-Cookie` or `Vary`.
+
 ## [1.8.0] — 2026-12-28
 
 ### Added

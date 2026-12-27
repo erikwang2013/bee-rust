@@ -143,9 +143,9 @@ async fn feed() -> impl IntoResponse {
 
 ### Idempotency / রিপ্লে
 
-`Router::idempotency(IdempotencyConfig::new(cache))` হলো `Idempotency-Key` হেডারসহ নন-`GET`/`HEAD` অনুরোধের জন্য opt-in মিডলওয়্যার; হেডার ছাড়া অনুরোধ সরাসরি চলে যায়। কী সীমান্তে যাচাই হয়: 1–128 ASCII অক্ষর/সংখ্যা বা `-_.`; অবৈধ কী হ্যান্ডলার চালু না করেই `400` দেয়। ক্যাশ কী হলো method, path/query, `Host`, `Authorization`, `Cookie`, idempotency key ও request body-এর অস্পষ্ট হ্যাশ।
+`Router::idempotency(IdempotencyConfig::new(cache))` হলো `Idempotency-Key` হেডারসহ নন-`GET`/`HEAD` অনুরোধের জন্য opt-in মিডলওয়্যার; হেডার ছাড়া অনুরোধ সরাসরি চলে যায়। কী সীমান্তে যাচাই হয়: 1–128 ASCII অক্ষর/সংখ্যা বা `-_.`; অবৈধ কী হ্যান্ডলার চালু না করেই `400` দেয়। ক্যাশ কী হলো method, path/query, `Host`, `Authorization`, `Cookie`, `Accept`, `Content-Type`, idempotency key ও request body-এর অস্পষ্ট হ্যাশ।
 
-হ্যাশের জন্য request body `max_request_body` (ডিফল্ট 2 MiB) পর্যন্ত বাফার করে হ্যান্ডলারকে অপরিবর্তিত দেওয়া হয়; বড় বা অপাঠ্য body হ্যান্ডলার না চালিয়েই `413` ও `x-bee-idempotency: body-too-large` দেয়। সম্পন্ন `2xx` রেসপন্স যার সঠিক body আকার ≤ `max_body` (ডিফল্ট 1 MiB), তা `ttl` (ডিফল্ট 24h) ধরে সংরক্ষিত হয়; `Set-Cookie` বা `Vary` থাকা রেসপন্স ক্যাশ হয় না। সংরক্ষণের আগে hop-by-hop হেডার, `Content-Length`, `Date` বাদ দেওয়া হয়; রিপ্লে body ও হেডার পুনর্গঠন করে `x-bee-idempotency: replayed` যোগ করে। একই প্রসেসে চলমান কী-এর ডুপ্লিকেট অনুরোধ `409` ও `x-bee-idempotency: in-progress` দেয়; RAII গার্ড সম্পন্ন/panic/drop-এ কী মুক্ত করে। ক্যাশ get/set `cache_timeout` (ডিফল্ট 2s; get টাইমআউট/ত্রুটি = miss, set টাইমআউট/ত্রুটি = ক্যাশ বাদ) দিয়ে সীমিত। স্তরটি রাউটারের 30s টাইমআউটের ভিতরে থাকে, `latency` সবচেয়ে বাইরে থাকে।
+হ্যাশের জন্য request body `max_request_body` (ডিফল্ট 2 MiB) পর্যন্ত বাফার করে হ্যান্ডলারকে অপরিবর্তিত দেওয়া হয়; বড় বা অপাঠ্য body হ্যান্ডলার না চালিয়েই `413` ও `x-bee-idempotency: body-too-large` দেয়। সম্পন্ন `2xx` রেসপন্স যার সঠিক body আকার ≤ `max_body` (ডিফল্ট 1 MiB), তা `ttl` (ডিফল্ট 24h) ধরে সংরক্ষিত হয়; `Set-Cookie` বা `Vary` থাকা রেসপন্স, এবং `Cache-Control`-এ `no-store`/`private`/`no-cache` নির্দেশনা থাকা রেসপন্সও ক্যাশ হয় না। সংরক্ষণের আগে hop-by-hop হেডার, `Content-Length`, `Date`, `Age` বাদ দেওয়া হয়; রিপ্লে body ও হেডার পুনর্গঠন করে `x-bee-idempotency: replayed` যোগ করে। ডিকোডে `Set-Cookie` বা `Vary` থাকা ক্যাশ এন্ট্রি প্রত্যাখ্যান করে miss হিসেবে ধরা হয়। একই প্রসেসে চলমান কী-এর ডুপ্লিকেট অনুরোধ `409` ও `x-bee-idempotency: in-progress` দেয়; RAII গার্ড সম্পন্ন/panic/drop-এ কী মুক্ত করে। ক্যাশ get/set `cache_timeout` (ডিফল্ট 2s; get টাইমআউট/ত্রুটি = miss, set টাইমআউট/ত্রুটি = ক্যাশ বাদ) দিয়ে সীমিত। স্তরটি রাউটারের 30s টাইমআউটের ভিতরে থাকে, `latency` সবচেয়ে বাইরে থাকে।
 
 কনফিগ বিল্ডার: `.ttl(Duration)` (≥ 1s), `.max_body(usize)`, `.max_request_body(usize)`, `.cache_timeout(Duration)` (> 0).
 
@@ -166,7 +166,7 @@ let app = Router::new()
     .ns("/api", |ns| ns.post("/orders", create_order));
 ```
 
-> সীমাবদ্ধতা: ডুপ্লিকেট in-flight গার্ড প্রসেসভিত্তিক; ক্যাশ শেয়ার করা প্রসেসগুলোর মধ্যে ডুপ্লিকেট রেস করতে পারে (শেয়ার্ড লক বা কী অনুযায়ী রাউটিং ব্যবহার করুন)। শুধু `Set-Cookie`/`Vary` ছাড়া `2xx` রেসপন্সই ক্যাশ হয়।
+> সীমাবদ্ধতা: ডুপ্লিকেট in-flight গার্ড প্রসেসভিত্তিক; ক্যাশ শেয়ার করা প্রসেসগুলোর মধ্যে ডুপ্লিকেট রেস করতে পারে (শেয়ার্ড লক বা কী অনুযায়ী রাউটিং ব্যবহার করুন)। শুধু `Set-Cookie`/`Vary` ছাড়া এবং `Cache-Control`-এ `no-store`/`private`/`no-cache` নির্দেশনা ছাড়া `2xx` রেসপন্সই ক্যাশ হয়।
 
 ## নিরাপত্তা সনাক্তকরণ (`security` feature)
 
@@ -483,7 +483,7 @@ let v = cache.get("k").await?;
 
 `get_or_load(key, ttl, loader)`-এর loader `Future<Output = Result<Option<Vec<u8>>, CacheError>>` ফেরত দেয়। কী-ভিত্তিক প্রসেস-অভ্যন্তরীণ singleflight (breakdown প্রতিরোধ) একই কী-এর একসঙ্গে আসা কলকারীদের জন্য একবারই loader চালায়; `Ok(None)` `negative_ttl`-এর জন্য নেগেটিভ মার্কার রাখে (penetration প্রতিরোধ); ধনাত্মক ও ঋণাত্মক TTL-এ ± jitter যোগ হয় (avalanche প্রতিরোধ); ক্যাশ ত্রুটি loader-এ নেমে আসে (get ত্রুটি = miss, set/delete ত্রুটি উপেক্ষিত)। লিডার বাতিল হলে অপেক্ষমাণরা জাগে ও in-flight স্লট খালি হয়; `Err` ক্যাশ হয় না এবং লিডার ও অপেক্ষমাণ উভয়ের কাছে পৌঁছায়।
 
-`invalidate(key)` মান ও নেগেটিভ মার্কার দুটোই মুছে দেয় (`NotFound` উপেক্ষা করে, অন্য ত্রুটি প্রেরণ করে) এবং epoch বাড়ায় যাতে প্রতিযোগী লোড পুরনো ফল সংরক্ষণ না করে।
+ক্যাশ স্টোর ও `invalidate(key)` কী অনুযায়ী সিরিয়ালাইজ হয় (স্ট্রাইপড async লক); `invalidate(key)` মান ও নেগেটিভ মার্কার মুছে দেয় (`NotFound` উপেক্ষা করে, অন্য ত্রুটি প্রেরণ করে) এবং কী-এর চলমান singleflight অবসর দেয়, ফলে অপেক্ষমাণরা পুনঃচেষ্টা করে ও ইনভ্যালিডেশনের পরে আসা কলকারীরা নতুন করে লোড করে। প্রতিযোগী স্টোর পুরনো ডেটা ফিরিয়ে লিখতে পারে না, এবং অসংশ্লিষ্ট কী দমন হয় না।
 
 সংরক্ষিত কী নেমস্পেস: `bee:protect:val:<key>` / `bee:protect:neg:<key>` (কাঁচা ক্যাশ ব্যবহারকারী, Session ও latency অপ্রভাবিত)।
 
@@ -504,7 +504,7 @@ let value = protected
 protected.invalidate("user:42").await?;
 ```
 
-> সীমাবদ্ধতা: singleflight প্রসেসভিত্তিক; একাধিক ইনস্ট্যান্সে `RedisLock` বা sticky রাউটিং ব্যবহার করুন। invalidate epoch-ও প্রসেসভিত্তিক।
+> সীমাবদ্ধতা: singleflight ও কী-ভিত্তিক সিরিয়ালাইজেশন অবস্থা প্রসেসভিত্তিক; একাধিক ইনস্ট্যান্সে `RedisLock` বা sticky রাউটিং ব্যবহার করুন।
 
 **সার্চ ইঞ্জিন (বাস্তবায়িত, opt-in):**
 ```rust

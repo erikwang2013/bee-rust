@@ -143,9 +143,9 @@ Contrat de cache :
 
 ### Idempotence / rejeu
 
-`Router::idempotency(IdempotencyConfig::new(cache))` est un middleware opt-in pour les requêtes non `GET`/`HEAD` portant un en-tête `Idempotency-Key` ; les requêtes sans cet en-tête passent telles quelles. Les clés sont validées à la frontière : 1 à 128 caractères ASCII alphanumériques ou `-_.` ; les clés invalides renvoient `400` sans exécuter le handler. La clé de cache est un hachage opaque de la méthode, du chemin/query, de `Host`, `Authorization`, `Cookie`, de la clé d'idempotence et du corps de la requête.
+`Router::idempotency(IdempotencyConfig::new(cache))` est un middleware opt-in pour les requêtes non `GET`/`HEAD` portant un en-tête `Idempotency-Key` ; les requêtes sans cet en-tête passent telles quelles. Les clés sont validées à la frontière : 1 à 128 caractères ASCII alphanumériques ou `-_.` ; les clés invalides renvoient `400` sans exécuter le handler. La clé de cache est un hachage opaque de la méthode, du chemin/query, de `Host`, `Authorization`, `Cookie`, `Accept`, `Content-Type`, de la clé d'idempotence et du corps de la requête.
 
-Le corps de la requête est mis en tampon pour le hachage, jusqu'à `max_request_body` (2 Mio par défaut), puis transmis inchangé au handler ; un corps trop grand ou illisible renvoie `413` avec `x-bee-idempotency: body-too-large` sans exécuter le handler. Les réponses `2xx` terminées dont la taille exacte du corps est ≤ `max_body` (1 Mio par défaut) sont stockées pour `ttl` (24h par défaut) ; les réponses avec `Set-Cookie` ou `Vary` ne sont pas mises en cache. Avant stockage, les en-têtes hop-by-hop, `Content-Length` et `Date` sont retirés ; le rejeu reconstruit le corps et les en-têtes et ajoute `x-bee-idempotency: replayed`. Une requête en double pour une clé en cours dans le même processus renvoie `409` avec `x-bee-idempotency: in-progress` ; une garde RAII libère la clé à la fin, au panic ou au drop. Les get/set du cache sont bornés par `cache_timeout` (2s par défaut ; timeout/erreur de get = miss, timeout/erreur de set = pas de mise en cache). La couche se place à l'intérieur du timeout de 30s du routeur, `latency` reste la plus externe.
+Le corps de la requête est mis en tampon pour le hachage, jusqu'à `max_request_body` (2 Mio par défaut), puis transmis inchangé au handler ; un corps trop grand ou illisible renvoie `413` avec `x-bee-idempotency: body-too-large` sans exécuter le handler. Les réponses `2xx` terminées dont la taille exacte du corps est ≤ `max_body` (1 Mio par défaut) sont stockées pour `ttl` (24h par défaut) ; les réponses avec `Set-Cookie` ou `Vary` ne sont pas mises en cache, pas plus que celles dont le `Cache-Control` contient une directive `no-store`, `private` ou `no-cache`. Avant stockage, les en-têtes hop-by-hop, `Content-Length`, `Date` et `Age` sont retirés ; le rejeu reconstruit le corps et les en-têtes et ajoute `x-bee-idempotency: replayed`. Le décodage rejette les entrées en cache contenant `Set-Cookie` ou `Vary` et les traite comme un miss. Une requête en double pour une clé en cours dans le même processus renvoie `409` avec `x-bee-idempotency: in-progress` ; une garde RAII libère la clé à la fin, au panic ou au drop. Les get/set du cache sont bornés par `cache_timeout` (2s par défaut ; timeout/erreur de get = miss, timeout/erreur de set = pas de mise en cache). La couche se place à l'intérieur du timeout de 30s du routeur, `latency` reste la plus externe.
 
 Constructeurs de configuration : `.ttl(Duration)` (≥ 1s), `.max_body(usize)`, `.max_request_body(usize)`, `.cache_timeout(Duration)` (> 0).
 
@@ -166,7 +166,7 @@ let app = Router::new()
     .ns("/api", |ns| ns.post("/orders", create_order));
 ```
 
-> Limite : la garde anti-doublon est par processus ; les doublons entre processus partageant un cache peuvent entrer en course (utilisez un verrou partagé ou un routage par clé). Seules les réponses `2xx` sans `Set-Cookie`/`Vary` sont mises en cache.
+> Limite : la garde anti-doublon est par processus ; les doublons entre processus partageant un cache peuvent entrer en course (utilisez un verrou partagé ou un routage par clé). Seules les réponses `2xx` sans `Set-Cookie`/`Vary` ni directive `no-store`/`private`/`no-cache` dans `Cache-Control` sont mises en cache.
 
 ## Détection de sécurité (feature `security`)
 
@@ -483,7 +483,7 @@ let v = cache.get("k").await?;
 
 `get_or_load(key, ttl, loader)` attend un loader renvoyant `Future<Output = Result<Option<Vec<u8>>, CacheError>>`. Un singleflight par clé dans le processus (anti-breakdown) fait tourner un seul loader pour les appelants concurrents d'une même clé ; `Ok(None)` enregistre un marqueur négatif pour `negative_ttl` (anti-penetration) ; les TTL positifs et négatifs reçoivent un jitter ± (anti-avalanche) ; les erreurs de cache dégradent vers le loader (les erreurs de get = miss, les erreurs de set/delete sont ignorées). L'annulation du leader réveille les attendeurs et libère le slot en vol ; `Err` n'est pas mis en cache et se propage au leader et aux attendeurs.
 
-`invalidate(key)` supprime la valeur et le marqueur négatif (ignore `NotFound`, propage les autres erreurs) et avance une époque pour que les chargements concurrents n'écrivent pas de résultats périmés.
+Les écritures de cache et `invalidate(key)` sont sérialisées par clé (verrous asynchrones striés) ; `invalidate(key)` supprime la valeur et le marqueur négatif (ignore `NotFound`, propage les autres erreurs) et met hors service le singleflight en cours pour la clé, de sorte que les attendeurs réessaient et que les appelants arrivés après l'invalidation chargent à nouveau. Un store concurrent ne peut pas réécrire de données périmées, et les autres clés ne sont pas affectées.
 
 Espaces de noms réservés : `bee:protect:val:<key>` / `bee:protect:neg:<key>` (les utilisateurs bruts du cache, les sessions et latency ne sont pas affectés).
 
@@ -504,7 +504,7 @@ let value = protected
 protected.invalidate("user:42").await?;
 ```
 
-> Limite : le singleflight est par processus ; entre instances, utilisez `RedisLock` ou un routage collant. L'époque d'invalidation est aussi par processus.
+> Limite : le singleflight et l'état de sérialisation par clé sont par processus ; entre instances, utilisez `RedisLock` ou un routage collant.
 
 **Moteur de recherche (implémenté, opt-in) :**
 ```rust

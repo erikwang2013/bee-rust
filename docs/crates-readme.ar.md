@@ -17,7 +17,7 @@ cargo add bee_rust
 
 ```toml
 [dependencies]
-bee_rust = "1.8.0"
+bee_rust = "1.8.1"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -76,7 +76,7 @@ curl http://localhost:8080/api/v1/health    # OK
 النواة الدنيا (بدون ORM أو مشغّلات قواعد البيانات)：
 
 ```toml
-bee_rust = { version = "1.8.0", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.8.1", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## الحزم الفرعية
@@ -86,11 +86,11 @@ bee_rust = { version = "1.8.0", default-features = false, features = ["router", 
 | Crate | الوظيفة | المقابل في Beego |
 |-------|--------------|-------------------|
 | `bee_rust` | حزمة وصفية، نقطة الدخول الوحيدة | — |
-| `bee_router` | التوجيه + المتحكّمات + `Context` + المرشّحات + تركيب المتحكّمات (`Router::context` / `ns.controller`) + خيارات الكوكيز + ميزانية كمون opt-in لـ GET/HEAD + وسيط إعادة التشغيل ذي الـ idempotency (`Router::idempotency(IdempotencyConfig::new(cache))`: `Idempotency-Key`، مفتاح تخزين مؤقت مُجزّأ ومحدود النطاق يشمل Host/Auth/Cookie/body، إعادة 2xx، 400/409/413، `cache_timeout`) | `server/web`, `context` |
+| `bee_router` | التوجيه + المتحكّمات + `Context` + المرشّحات + تركيب المتحكّمات (`Router::context` / `ns.controller`) + خيارات الكوكيز + ميزانية كمون opt-in لـ GET/HEAD + وسيط إعادة التشغيل ذي الـ idempotency (`Router::idempotency(IdempotencyConfig::new(cache))`: `Idempotency-Key`، مفتاح تخزين مؤقت مُجزّأ ومحدود النطاق يشمل Host/Auth/Cookie/Accept/Content-Type/body، إعادة 2xx (مع تخطي `Cache-Control` no-store/private/no-cache وتجريد `Age`)، 400/409/413، `cache_timeout`) | `server/web`, `context` |
 | `bee_orm` | ORM + QuerySet + CRUD + تجمّع الاتصالات + حالة التجمّع / توقيت الاستعلامات البطيئة + ترحيلات غير مُدمِّرة + علاقات belongs_to/has_many + تقسيم إلزامي المفتاح مع `#[bee(shard_key)]` / مزامنة متوازية + `CheckedConn` يطبّق `Db` (عمليات Model/QuerySet داخل معاملات `begin()`؛ عند الإسقاط يتراجع: SQLite متزامن، PG/MySQL best-effort على Tokio runtime، وMySQL مع إعادة تعيين التجمّع كاحتياطي)؛ MySQL يسلسل العمليات متعددة العبارات تحت قفل واحد | `client/orm` |
 | `bee_config` | الإعدادات + إعادة التحميل الفورية | `client/config` |
 | `bee_logs` | التسجيل | `logs` |
-| `bee_cache` | تجريد التخزين المؤقت + `ProtectedCache` cache-aside `get_or_load` مع singleflight لكل مفتاح، وتخزين مؤقت سلبي (افتراضي 30s)، وتذبذب TTL (افتراضي ±10%)، وحقبة `invalidate`، ونطاقات `bee:protect:` المحجوزة | `client/cache` |
+| `bee_cache` | تجريد التخزين المؤقت + `ProtectedCache` cache-aside `get_or_load` مع singleflight لكل مفتاح، وتخزين مؤقت سلبي (افتراضي 30s)، وتذبذب TTL (افتراضي ±10%)، و`invalidate` مُسلسَل لكل مفتاح (يُنهي singleflight الجاري بدلاً من الحقبة)، ونطاقات `bee:protect:` المحجوزة | `client/cache` |
 | `bee_session` | إدارة الجلسات (Memory/Redis مطبَّق؛ Cookie/Database مخطط لها) | `server/web/session` |
 | `bee_template` | عرض القوالب | — (موسّع) |
 | `bee_kv` | تجريد KV/التخزين المؤقت + تجمّع Redis حقيقي وقفل + status / مهلة قابلة للضبط / watchdog / حصول محدود الانتظار / TLS·ACL / Sentinel·Cluster | `client/cache` (موسّع) |
@@ -102,7 +102,7 @@ bee_rust = { version = "1.8.0", default-features = false, features = ["router", 
 يمكن الاعتماد عليها منفردة أيضًا — مثلًا عميل Elasticsearch فقط：
 
 ```toml
-bee_search = { version = "1.8.0", features = ["elasticsearch"] }
+bee_search = { version = "1.8.1", features = ["elasticsearch"] }
 ```
 
 ## قواعد البيانات المدعومة

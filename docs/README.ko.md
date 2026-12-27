@@ -193,7 +193,7 @@ MVC 컨트롤러: `Controller` trait + `Context`, 라우팅 네임스페이스, 
 - 리다이렉트 / 중단: `ctx.redirect()` / `ctx.abort()`
 - 세션과 파라미터: `ctx.session` / `ctx.session_mut()`
 - 지연 시간 예산(옵트인): `Router::latency(LatencyConfig::new(cache))`는 GET/HEAD에 기본 6 ms 총 예산(핸들러 4 ms + 캐시 폴백 예비 2 ms)을 부여합니다. 공개 응답은 캐시되어 타임아웃 시 `X-Bee-Cache: stale`과 함께 재전송되거나, 요청이 504를 반환합니다. 쓰기 작업은 30 s 타임아웃을 유지하며, `LatencyStats`는 P50/P99를 노출합니다.
-- 멱등 재생(옵트인): `Router::idempotency(IdempotencyConfig::new(cache))`는 GET/HEAD가 아닌 요청에 `Idempotency-Key`를 요구합니다(1–128자의 ASCII 영숫자 또는 `-_.`, 아니면 400). 해시된 키는 메서드, 경로, `Host`, `Authorization`, `Cookie`, 본문으로 스코프되며, 완료된 2xx 응답(≤ 1 MiB)은 `X-Bee-Idempotency: replayed`와 함께 재생되고, 너무 큰 요청 본문은 413, 실행 중 중복 요청은 409 `in-progress`를 반환합니다. 캐시 I/O 타임아웃은 2초입니다.
+- 멱등 재생(옵트인): `Router::idempotency(IdempotencyConfig::new(cache))`는 GET/HEAD가 아닌 요청에 `Idempotency-Key`를 요구합니다(1–128자의 ASCII 영숫자 또는 `-_.`, 아니면 400). 해시된 키는 메서드, 경로, `Host`, `Authorization`, `Cookie`, `Accept`, `Content-Type`, 본문으로 스코프되며, 완료된 2xx 응답(≤ 1 MiB)은 `X-Bee-Idempotency: replayed`와 함께 재생되고(재생 시 `Age` 제거), `Cache-Control`에 `no-store` / `private` / `no-cache`가 포함된 응답은 캐시되지 않으며, 너무 큰 요청 본문은 413, 실행 중 중복 요청은 409 `in-progress`를 반환합니다. 캐시 I/O 타임아웃은 2초입니다.
 
 ### 보안 감지 (`security` feature)
 
@@ -213,7 +213,7 @@ let security = SecurityFilter::new();  // 32개 탐지기 모두 켜짐
 
 ### 스토리지 엔진
 
-KV / Cache (Redis / Memcached), 검색 엔진 (Elasticsearch / OpenSearch / ClickHouse), 그래프 데이터베이스 (Neo4j / NebulaGraph / ArangoDB), 시계열 데이터베이스 (InfluxDB / IoTDB / QuestDB)를 통일된 trait으로 추상화하며, 드라이버는 feature gate 뒤에서 컴파일됩니다. Redis 백엔드는 실제 커넥션 풀(`deadpool-redis`)을 사용하고, `bee_kv::RedisLock`은 분산 락(`SET NX PX` 획득 + Lua 해제, 제한된 `acquire` 대기, `try_lock_with_watchdog` 자동 갱신)을 제공합니다. Redis 풀은 `status()` / `RedisPoolStatus`와 응답 타임아웃을 구성할 수 있는 `RedisOptions`를 노출합니다. `redis-tls`는 `rediss://`와 URL 내 ACL 자격 증명을 활성화하고, `redis-sentinel` / `redis-cluster`는 Sentinel 및 Cluster KV/캐시 백엔드를 추가합니다. 첫 번째 Sentinel URL은 master 연결의 ACL 자격 증명, 데이터베이스, 프로토콜, TLS도 제공합니다. 풀링된 연결은 여전히 역할 확인 없이 PING으로 재활용되므로, 강등된 이전 master가 계속 접근 가능하면 서비스를 계속할 수 있습니다. Cluster 명령은 응답 타임아웃으로 제한되지 않습니다. `bee_cache::ProtectedCache`는 캐시에 캐시-어사이드 `get_or_load(key, ttl, loader)`를 추가합니다. 키별 프로세스 내 singleflight(breakdown 방지), 네거티브 캐싱(`negative_ttl`, 기본 30초, penetration 방지), TTL 지터(`ttl_jitter`, 기본 ±10%, avalanche 방지), epoch 검사가 있는 `invalidate(key)`를 제공하며 `bee:protect:val:` / `bee:protect:neg:` 네임스페이스를 예약합니다. singleflight는 프로세스 내에서만 동작하므로 여러 인스턴스 간에는 `RedisLock`을 사용하세요.
+KV / Cache (Redis / Memcached), 검색 엔진 (Elasticsearch / OpenSearch / ClickHouse), 그래프 데이터베이스 (Neo4j / NebulaGraph / ArangoDB), 시계열 데이터베이스 (InfluxDB / IoTDB / QuestDB)를 통일된 trait으로 추상화하며, 드라이버는 feature gate 뒤에서 컴파일됩니다. Redis 백엔드는 실제 커넥션 풀(`deadpool-redis`)을 사용하고, `bee_kv::RedisLock`은 분산 락(`SET NX PX` 획득 + Lua 해제, 제한된 `acquire` 대기, `try_lock_with_watchdog` 자동 갱신)을 제공합니다. Redis 풀은 `status()` / `RedisPoolStatus`와 응답 타임아웃을 구성할 수 있는 `RedisOptions`를 노출합니다. `redis-tls`는 `rediss://`와 URL 내 ACL 자격 증명을 활성화하고, `redis-sentinel` / `redis-cluster`는 Sentinel 및 Cluster KV/캐시 백엔드를 추가합니다. 첫 번째 Sentinel URL은 master 연결의 ACL 자격 증명, 데이터베이스, 프로토콜, TLS도 제공합니다. 풀링된 연결은 여전히 역할 확인 없이 PING으로 재활용되므로, 강등된 이전 master가 계속 접근 가능하면 서비스를 계속할 수 있습니다. Cluster 명령은 응답 타임아웃으로 제한되지 않습니다. `bee_cache::ProtectedCache`는 캐시에 캐시-어사이드 `get_or_load(key, ttl, loader)`를 추가합니다. 키별 프로세스 내 singleflight(breakdown 방지), 네거티브 캐싱(`negative_ttl`, 기본 30초, penetration 방지), TTL 지터(`ttl_jitter`, 기본 ±10%, avalanche 방지), 키별로 캐시 쓰기와 직렬화되는 `invalidate(key)`를 제공합니다. `invalidate(key)`는 진행 중인 singleflight를 종료시키고 무효화 이후 호출자가 최신 데이터를 다시 로드하게 하며, 관련 없는 키에는 영향을 주지 않습니다. `bee:protect:val:` / `bee:protect:neg:` 네임스페이스를 예약합니다. singleflight는 프로세스 내에서만 동작하므로 여러 인스턴스 간에는 `RedisLock`을 사용하세요.
 
 ### Session, 로그, 템플릿
 
@@ -266,7 +266,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.8.0", features = ["full"] }
+bee_rust = { version = "1.8.1", features = ["full"] }
 ```
 
 ## 기술 설명
@@ -300,14 +300,14 @@ bee_rust = { version = "1.8.0", features = ["full"] }
 | Crate | 기능 | Beego 대응 |
 |-------|------|-----------|
 | `bee_rust` | 메타 crate, 통합 진입점 | — |
-| `bee_router` | 라우팅 + 컨트롤러 + Context + 필터 + 멱등 재생 | `server/web`, `context` |
+| `bee_router` | 라우팅 + 컨트롤러 + Context + 필터 + Cache-Control을 준수하는 멱등 재생 | `server/web`, `context` |
 | `bee_orm` | ORM + QuerySet + 트랜잭션 CheckedConn | `client/orm` |
 | `bee_kv` | KV/Cache 통합 추상화 | `client/cache` (확장) |
 | `bee_search` | 검색/분석 엔진 | — (신규) |
 | `bee_graph` | 그래프 데이터베이스 | — (신규) |
 | `bee_tsdb` | 시계열 데이터베이스 | — (신규) |
 | `bee_config` | 설정 관리 + 핫 리로드 | `client/config` |
-| `bee_cache` | 캐시 추상화 + ProtectedCache (singleflight / 네거티브 캐시 / 지터) | `client/cache` |
+| `bee_cache` | 캐시 추상화 + ProtectedCache (singleflight / 네거티브 캐시 / 지터 / 키별 직렬 무효화) | `client/cache` |
 | `bee_session` | Session 관리 (Memory/Redis 구현됨, Cookie/Database 계획 중) | `server/web/session` |
 | `bee_logs` | 로그 | `logs` |
 | `bee_template` | 템플릿 렌더링 | — (강화) |
@@ -315,22 +315,22 @@ bee_rust = { version = "1.8.0", features = ["full"] }
 
 ### 테스트 커버리지
 
-전체 저장소의 530개 테스트 통과:
+전체 저장소의 539개 테스트 통과:
 
 | Crate | 테스트 수 |
 |-------|--------|
 | bee_config | 10 |
-| bee_cache | 40 |
+| bee_cache | 42 |
 | bee_template | 2 |
 | bee_logs | 3 |
 | bee_kv | 37 |
 | bee_search | 23 |
 | bee_graph | 21 |
 | bee_tsdb | 21 |
-| bee_orm | 225 |
+| bee_orm | 231 |
 | bee_orm_macro | 27 |
 | bee_session | 3 |
-| bee_router | 87 |
+| bee_router | 88 |
 | bee_cli | 31 |
 
 ## 지원 환영

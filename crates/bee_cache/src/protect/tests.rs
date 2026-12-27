@@ -6,34 +6,54 @@ use tokio::sync::{Barrier, Notify};
 
 use crate::MemoryCache;
 
-/// Records every `set` TTL; `get` always misses (or errors when `fail_get`).
-struct RecordingCache {
+/// Configurable cache: records set TTLs, can fail `get`, and can gate `set`.
+struct TestCache {
+    store: Mutex<HashMap<String, Vec<u8>>>,
     ttls: Mutex<Vec<(String, u64)>>,
     fail_get: AtomicBool,
+    slow_set: AtomicBool,
+    set_started: Notify,
+    set_release: Notify,
 }
 
-impl RecordingCache {
+impl TestCache {
     fn new() -> Self {
-        Self { ttls: Mutex::new(Vec::new()), fail_get: AtomicBool::new(false) }
+        Self {
+            store: Mutex::new(HashMap::new()),
+            ttls: Mutex::new(Vec::new()),
+            fail_get: AtomicBool::new(false),
+            slow_set: AtomicBool::new(false),
+            set_started: Notify::new(),
+            set_release: Notify::new(),
+        }
     }
 }
 
 #[async_trait]
-impl Cache for RecordingCache {
-    async fn get(&self, _key: &str) -> Result<Option<Vec<u8>>, CacheError> {
+impl Cache for TestCache {
+    async fn get(&self, key: &str) -> Result<Option<Vec<u8>>, CacheError> {
         if self.fail_get.load(Ordering::SeqCst) {
             return Err(CacheError::ConnectionError("backend down".into()));
         }
-        Ok(None)
+        Ok(self.store.lock().unwrap().get(key).cloned())
     }
 
-    async fn set(&self, key: &str, _value: Vec<u8>, ttl: Option<u64>) -> Result<(), CacheError> {
+    async fn set(&self, key: &str, value: Vec<u8>, ttl: Option<u64>) -> Result<(), CacheError> {
+        if self.slow_set.load(Ordering::SeqCst) {
+            self.set_started.notify_one();
+            self.set_release.notified().await;
+        }
         self.ttls.lock().unwrap().push((key.to_string(), ttl.expect("ttl is always set")));
+        self.store.lock().unwrap().insert(key.to_string(), value);
         Ok(())
     }
 
-    async fn delete(&self, _key: &str) -> Result<(), CacheError> {
-        Err(CacheError::NotFound)
+    async fn delete(&self, key: &str) -> Result<(), CacheError> {
+        if self.store.lock().unwrap().remove(key).is_some() {
+            Ok(())
+        } else {
+            Err(CacheError::NotFound)
+        }
     }
 
     async fn incr(&self, _key: &str) -> Result<i64, CacheError> {
@@ -85,6 +105,34 @@ async fn load_with(
             Ok(value.map(|v| v.to_vec()))
         })
         .await
+}
+
+async fn load_cached(cache: &ProtectedCache, key: &str) -> Option<Vec<u8>> {
+    cache
+        .get_or_load(key, Duration::from_secs(60), || async {
+            unreachable!("loader must not run; value should be cached")
+        })
+        .await
+        .unwrap()
+}
+
+fn spawn_gated_load(
+    cache: &Arc<ProtectedCache>,
+    key: &'static str,
+    started: &Arc<Notify>,
+    release: &Arc<Notify>,
+    value: Option<&'static [u8]>,
+) -> tokio::task::JoinHandle<Result<Option<Vec<u8>>, CacheError>> {
+    let (cache, started, release) = (Arc::clone(cache), Arc::clone(started), Arc::clone(release));
+    tokio::spawn(async move {
+        cache
+            .get_or_load(key, Duration::from_secs(60), || async move {
+                started.notify_one();
+                release.notified().await;
+                Ok(value.map(|v| v.to_vec()))
+            })
+            .await
+    })
 }
 
 #[tokio::test]
@@ -172,7 +220,7 @@ async fn loader_error_is_not_cached_and_propagates_to_waiters() {
 
 #[tokio::test]
 async fn ttl_jitter_stays_within_bounds_and_varies_both_ways() {
-    let recorder = Arc::new(RecordingCache::new());
+    let recorder = Arc::new(TestCache::new());
     let cache = ProtectedCache::new(recorder.clone());
     let calls = Arc::new(AtomicUsize::new(0));
     let ttl = Duration::from_secs(100);
@@ -315,7 +363,7 @@ async fn invalidate_clears_positive_value_and_negative_marker() {
 
 #[tokio::test]
 async fn cache_backend_get_error_falls_back_to_loader() {
-    let recorder = Arc::new(RecordingCache::new());
+    let recorder = Arc::new(TestCache::new());
     recorder.fail_get.store(true, Ordering::SeqCst);
     let cache = ProtectedCache::new(recorder.clone());
     let calls = Arc::new(AtomicUsize::new(0));
@@ -325,80 +373,95 @@ async fn cache_backend_get_error_falls_back_to_loader() {
 }
 
 #[tokio::test]
-async fn invalidate_during_load_prevents_stale_store() {
+async fn caller_after_invalidate_does_not_join_stale_flight() {
     let cache = Arc::new(ProtectedCache::new(Arc::new(MemoryCache::new())));
-    let started = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let calls = Arc::new(AtomicUsize::new(0));
     let ttl = Duration::from_secs(60);
 
-    let leader = tokio::spawn({
-        let (cache, started, release, calls) =
-            (Arc::clone(&cache), Arc::clone(&started), Arc::clone(&release), Arc::clone(&calls));
-        async move {
-            cache
-                .get_or_load("key", ttl, || async move {
-                    calls.fetch_add(1, Ordering::SeqCst);
-                    started.notify_one();
-                    release.notified().await;
-                    Ok(Some(b"stale".to_vec()))
-                })
-                .await
-        }
-    });
+    let leader = spawn_gated_load(&cache, "key", &started, &release, Some(b"stale"));
     started.notified().await;
     cache.invalidate("key").await.unwrap();
-    release.notify_one();
 
-    assert_eq!(leader.await.unwrap().unwrap(), Some(b"stale".to_vec()));
+    // A caller arriving after invalidate must start fresh instead of joining the stale flight.
+    let fresh = tokio::time::timeout(
+        Duration::from_secs(2),
+        load_with(&cache, "key", ttl, &calls, Some(b"fresh")),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(fresh, Some(b"fresh".to_vec()));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    // Stale value was not stored: the next call reloads fresh.
-    assert_eq!(
-        load_with(&cache, "key", ttl, &calls, Some(b"fresh")).await.unwrap(),
-        Some(b"fresh".to_vec())
-    );
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
-
-    // The fresh value is cached and served without the loader.
-    let cached = cache
-        .get_or_load("key", ttl, || async { unreachable!("fresh value must be cached") })
-        .await;
-    assert_eq!(cached.unwrap(), Some(b"fresh".to_vec()));
+    // The stale leader still returns its own result but does not overwrite the cache.
+    release.notify_one();
+    assert_eq!(leader.await.unwrap().unwrap(), Some(b"stale".to_vec()));
+    assert_eq!(load_cached(&cache, "key").await, Some(b"fresh".to_vec()));
 }
 
 #[tokio::test]
 async fn invalidate_during_load_skips_negative_marker() {
     let cache = Arc::new(ProtectedCache::new(Arc::new(MemoryCache::new())));
-    let started = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let calls = Arc::new(AtomicUsize::new(0));
     let ttl = Duration::from_secs(60);
 
-    let leader = tokio::spawn({
-        let (cache, started, release, calls) =
-            (Arc::clone(&cache), Arc::clone(&started), Arc::clone(&release), Arc::clone(&calls));
-        async move {
-            cache
-                .get_or_load("missing", ttl, || async move {
-                    calls.fetch_add(1, Ordering::SeqCst);
-                    started.notify_one();
-                    release.notified().await;
-                    Ok(None)
-                })
-                .await
-        }
-    });
+    let leader = spawn_gated_load(&cache, "missing", &started, &release, None);
     started.notified().await;
     cache.invalidate("missing").await.unwrap();
     release.notify_one();
 
     assert_eq!(leader.await.unwrap().unwrap(), None);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-
     // No stale negative marker: the next call must hit the loader again.
     assert_eq!(load_with(&cache, "missing", ttl, &calls, None).await.unwrap(), None);
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn invalidate_waits_for_pending_store_and_removes_stale_value() {
+    let fake = Arc::new(TestCache::new());
+    fake.slow_set.store(true, Ordering::SeqCst);
+    let cache = Arc::new(ProtectedCache::new(fake.clone()));
+    let ttl = Duration::from_secs(60);
+
+    let leader = tokio::spawn({
+        let cache = Arc::clone(&cache);
+        async move { cache.get_or_load("key", ttl, || async { Ok(Some(b"stale".to_vec())) }).await }
+    });
+    // The leader finished loading and is now inside cache.set holding the stripe lock.
+    fake.set_started.notified().await;
+    let invalidate = tokio::spawn({
+        let cache = Arc::clone(&cache);
+        async move { cache.invalidate("key").await }
+    });
+    tokio::task::yield_now().await;
+    assert!(!invalidate.is_finished(), "invalidate must wait for the pending store");
+    fake.set_release.notify_one();
+    assert_eq!(leader.await.unwrap().unwrap(), Some(b"stale".to_vec()));
+    invalidate.await.unwrap().unwrap();
+
+    // Invalidate removed the just-stored stale value; the next call reloads fresh.
+    fake.slow_set.store(false, Ordering::SeqCst);
+    let calls = Arc::new(AtomicUsize::new(0));
+    assert_eq!(
+        load_with(&cache, "key", ttl, &calls, Some(b"fresh")).await.unwrap(),
+        Some(b"fresh".to_vec())
+    );
+    assert_eq!(load_cached(&cache, "key").await, Some(b"fresh".to_vec()));
+}
+
+#[tokio::test]
+async fn invalidating_another_key_does_not_suppress_store() {
+    let cache = Arc::new(ProtectedCache::new(Arc::new(MemoryCache::new())));
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+
+    let leader = spawn_gated_load(&cache, "a", &started, &release, Some(b"value"));
+    started.notified().await;
+    cache.invalidate("other").await.unwrap();
+    release.notify_one();
+    assert_eq!(leader.await.unwrap().unwrap(), Some(b"value".to_vec()));
+    assert_eq!(load_cached(&cache, "a").await, Some(b"value".to_vec()));
 }
 
 #[tokio::test]
@@ -408,37 +471,27 @@ async fn namespaced_keys_do_not_collide_with_marker_like_user_keys() {
     let ttl = Duration::from_secs(60);
     let tricky = "foo:__bee_neg__";
 
-    // A marker-like user key behaves as a normal cached value.
+    // A marker-like user key caches as a normal value.
     assert_eq!(
         load_with(&cache, tricky, ttl, &calls, Some(b"legit")).await.unwrap(),
         Some(b"legit".to_vec())
     );
-    assert_eq!(
-        load_with(&cache, tricky, ttl, &calls, Some(b"other")).await.unwrap(),
-        Some(b"legit".to_vec())
-    );
+    assert_eq!(load_cached(&cache, tricky).await, Some(b"legit".to_vec()));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    // Negative marker for "foo" neither shadows nor is cleared by the tricky key.
+    // Negative marker for "foo" neither shadows nor clears the tricky key.
     assert_eq!(load_with(&cache, "foo", ttl, &calls, None).await.unwrap(), None);
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
-    assert_eq!(
-        load_with(&cache, tricky, ttl, &calls, Some(b"other")).await.unwrap(),
-        Some(b"legit".to_vec())
-    );
+    assert_eq!(load_cached(&cache, tricky).await, Some(b"legit".to_vec()));
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 
-    // Invalidating "foo" leaves the tricky key cached; invalidating it clears it.
     cache.invalidate("foo").await.unwrap();
-    assert_eq!(
-        load_with(&cache, tricky, ttl, &calls, Some(b"other")).await.unwrap(),
-        Some(b"legit".to_vec())
-    );
+    assert_eq!(load_cached(&cache, tricky).await, Some(b"legit".to_vec()));
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     cache.invalidate(tricky).await.unwrap();
     assert_eq!(
         load_with(&cache, tricky, ttl, &calls, Some(b"other")).await.unwrap(),
         Some(b"other".to_vec())
     );
+    assert_eq!(load_cached(&cache, tricky).await, Some(b"other".to_vec()));
     assert_eq!(calls.load(Ordering::SeqCst), 3);
 }

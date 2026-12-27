@@ -193,7 +193,7 @@ bee_rust   → جميع الـ crates أعلاه (re-export)
 - إعادة التوجيه / المقاطعة: `ctx.redirect()` / `ctx.abort()`
 - الجلسة والمعاملات: `ctx.session` / `ctx.session_mut()`
 - ميزانية الكمون (اختيارية): يمنح `Router::latency(LatencyConfig::new(cache))` طلبات GET/HEAD ميزانية إجمالية افتراضية قدرها 6 ms (4 ms للمعالج + 2 ms احتياطي للرجوع إلى التخزين المؤقت)؛ تُخزَّن الاستجابات العامة مؤقتًا وتُعاد عند انتهاء المهلة مع `X-Bee-Cache: stale`، وإلا يُرجع الطلب 504. تحتفظ عمليات الكتابة بمهلة 30 s؛ ويكشف `LatencyStats` عن P50/P99.
-- إعادة التشغيل المتطابقة (idempotent، اختيارية): يتطلّب `Router::idempotency(IdempotencyConfig::new(cache))` وجود `Idempotency-Key` في الطلبات غير GET/HEAD (من 1 إلى 128 حرفًا أبجديًا رقميًا ASCII أو `-_.`، وإلا يُرجع 400)؛ يُقيَّد المفتاح المُجزَّأ (hashed) بالطريقة والمسار و`Host` و`Authorization` و`Cookie` والجسم؛ تُعاد الاستجابات 2xx المكتملة (≤ 1 MiB) مع `X-Bee-Idempotency: replayed`، وتُرجع أجسام الطلبات الأكبر من الحد 413، والطلب المكرر قيد التنفيذ 409 `in-progress`؛ ومهلة إدخال/إخراج التخزين المؤقت 2 s.
+- إعادة التشغيل المتطابقة (idempotent، اختيارية): يتطلّب `Router::idempotency(IdempotencyConfig::new(cache))` وجود `Idempotency-Key` في الطلبات غير GET/HEAD (من 1 إلى 128 حرفًا أبجديًا رقميًا ASCII أو `-_.`، وإلا يُرجع 400)؛ يُقيَّد المفتاح المُجزَّأ (hashed) بالطريقة والمسار و`Host` و`Authorization` و`Cookie` و`Accept` و`Content-Type` والجسم؛ تُعاد الاستجابات 2xx المكتملة (≤ 1 MiB) مع `X-Bee-Idempotency: replayed` مع إزالة `Age` عند الإعادة، ولا تُخزَّن مؤقتًا الاستجابات التي يحتوي `Cache-Control` فيها على `no-store` / `private` / `no-cache`؛ وتُرجع أجسام الطلبات الأكبر من الحد 413، والطلب المكرر قيد التنفيذ 409 `in-progress`؛ ومهلة إدخال/إخراج التخزين المؤقت 2 s.
 
 ### كشف الأمان (feature: `security`)
 
@@ -213,7 +213,7 @@ let security = SecurityFilter::new();  // تفعيل أدوات الكشف ال�
 
 ### محركات التخزين
 
-تجريدات موحدة عبر traits لـ KV / Cache (Redis / Memcached)، ومحركات البحث (Elasticsearch / OpenSearch / ClickHouse)، وقواعد البيانات الرسومية (Neo4j / NebulaGraph / ArangoDB)، وقواعد بيانات السلاسل الزمنية (InfluxDB / IoTDB / QuestDB)، تُترجم برامج التشغيل حسب feature gates. تستخدم خلفيات Redis تجمّع اتصالات حقيقيًا (`deadpool-redis`)، ويوفّر `bee_kv::RedisLock` قفلًا موزّعًا (حجز `SET NX PX` + تحرير بـ Lua، وانتظار محدود في `acquire`، وتجديد تلقائي عبر `try_lock_with_watchdog`). تكشف تجمّعات Redis عن `status()` / `RedisPoolStatus` و`RedisOptions` بمهلة استجابة قابلة للضبط؛ ويفعّل `redis-tls` بروتوكول `rediss://` وبيانات ACL في الرابط؛ ويضيف `redis-sentinel` / `redis-cluster` خلفيات KV/تخزين مؤقت لكل من Sentinel وCluster. كما يوفّر أول رابط Sentinel بيانات ACL وقاعدة البيانات والبروتوكول وTLS الخاصة باتصال master؛ ولا تزال الاتصالات المجمّعة تُعاد دورتها عبر PING دون فحص الدور، لذا قد يواصل master قديم مخفَّض ما دام قابلاً للوصول تقديم الخدمة. وأوامر Cluster غير مقيّدة بمهلة الاستجابة. يضيف `bee_cache::ProtectedCache` إلى طبقة التخزين المؤقت `get_or_load(key, ttl, loader)` بنمط cache-aside مع singleflight لكل مفتاح داخل العملية (للحماية من الانهيار breakdown)، وتخزينًا سلبيًا (`negative_ttl`، الافتراضي 30 s، للحماية من الاختراق penetration)، وتذبذبًا في TTL (`ttl_jitter`، الافتراضي ±10%، للحماية من الانهيار الجماعي avalanche)، و`invalidate(key)` مع فحص epoch؛ ويحجز مساحتي الأسماء `bee:protect:val:` / `bee:protect:neg:`. يعمل singleflight داخل العملية فقط — استخدم `RedisLock` عبر المثيلات.
+تجريدات موحدة عبر traits لـ KV / Cache (Redis / Memcached)، ومحركات البحث (Elasticsearch / OpenSearch / ClickHouse)، وقواعد البيانات الرسومية (Neo4j / NebulaGraph / ArangoDB)، وقواعد بيانات السلاسل الزمنية (InfluxDB / IoTDB / QuestDB)، تُترجم برامج التشغيل حسب feature gates. تستخدم خلفيات Redis تجمّع اتصالات حقيقيًا (`deadpool-redis`)، ويوفّر `bee_kv::RedisLock` قفلًا موزّعًا (حجز `SET NX PX` + تحرير بـ Lua، وانتظار محدود في `acquire`، وتجديد تلقائي عبر `try_lock_with_watchdog`). تكشف تجمّعات Redis عن `status()` / `RedisPoolStatus` و`RedisOptions` بمهلة استجابة قابلة للضبط؛ ويفعّل `redis-tls` بروتوكول `rediss://` وبيانات ACL في الرابط؛ ويضيف `redis-sentinel` / `redis-cluster` خلفيات KV/تخزين مؤقت لكل من Sentinel وCluster. كما يوفّر أول رابط Sentinel بيانات ACL وقاعدة البيانات والبروتوكول وTLS الخاصة باتصال master؛ ولا تزال الاتصالات المجمّعة تُعاد دورتها عبر PING دون فحص الدور، لذا قد يواصل master قديم مخفَّض ما دام قابلاً للوصول تقديم الخدمة. وأوامر Cluster غير مقيّدة بمهلة الاستجابة. يضيف `bee_cache::ProtectedCache` إلى طبقة التخزين المؤقت `get_or_load(key, ttl, loader)` بنمط cache-aside مع singleflight لكل مفتاح داخل العملية (للحماية من الانهيار breakdown)، وتخزينًا سلبيًا (`negative_ttl`، الافتراضي 30 s، للحماية من الاختراق penetration)، وتذبذبًا في TTL (`ttl_jitter`، الافتراضي ±10%، للحماية من الانهيار الجماعي avalanche)، و`invalidate(key)` الذي يُسلسَل لكل مفتاح مع عمليات الكتابة في التخزين المؤقت، ويُنهي أي singleflight قيد التنفيذ، ويجعل المستدعين بعد الإبطال يعيدون التحميل ببيانات حديثة دون التأثير على المفاتيح غير ذات الصلة؛ ويحجز مساحتي الأسماء `bee:protect:val:` / `bee:protect:neg:`. يعمل singleflight داخل العملية فقط — استخدم `RedisLock` عبر المثيلات.
 
 ### الجلسات والسجلات والقوالب
 
@@ -266,7 +266,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.8.0", features = ["full"] }
+bee_rust = { version = "1.8.1", features = ["full"] }
 ```
 
 ## ملاحظات تقنية
@@ -300,14 +300,14 @@ bee_rust = { version = "1.8.0", features = ["full"] }
 | Crate | الوظيفة | مقابل Beego |
 |-------|------|-----------|
 | `bee_rust` | meta crate، مدخل موحد | — |
-| `bee_router` | توجيه + متحكم + Context + فلاتر + إعادة تشغيل متطابقة | `server/web`, `context` |
+| `bee_router` | توجيه + متحكم + Context + فلاتر + إعادة تشغيل متطابقة (تراعي Cache-Control) | `server/web`, `context` |
 | `bee_orm` | ORM + QuerySet + CheckedConn معاملاتي | `client/orm` |
 | `bee_kv` | تجريد موحد KV/Cache | `client/cache` (موسع) |
 | `bee_search` | محرك بحث/تحليل | — (جديد) |
 | `bee_graph` | قاعدة بيانات رسومية | — (جديد) |
 | `bee_tsdb` | قاعدة بيانات سلاسل زمنية | — (جديد) |
 | `bee_config` | إدارة التكوين + تحديث ساخن | `client/config` |
-| `bee_cache` | تجريد التخزين المؤقت + ProtectedCache (singleflight / تخزين سلبي / تذبذب) | `client/cache` |
+| `bee_cache` | تجريد التخزين المؤقت + ProtectedCache (singleflight / تخزين سلبي / تذبذب / إبطال متسلسل لكل مفتاح) | `client/cache` |
 | `bee_session` | إدارة الجلسات (Memory/Redis مطبَّق؛ Cookie/Database مخطط لها) | `server/web/session` |
 | `bee_logs` | السجلات | `logs` |
 | `bee_template` | تقديم القوالب | — (مُحسّن) |
@@ -315,22 +315,22 @@ bee_rust = { version = "1.8.0", features = ["full"] }
 
 ### تغطية الاختبارات
 
-530 اختبارًا ناجحًا في المستودع كله:
+539 اختبارًا ناجحًا في المستودع كله:
 
 | Crate | عدد الاختبارات |
 |-------|--------|
 | bee_config | 10 |
-| bee_cache | 40 |
+| bee_cache | 42 |
 | bee_template | 2 |
 | bee_logs | 3 |
 | bee_kv | 37 |
 | bee_search | 23 |
 | bee_graph | 21 |
 | bee_tsdb | 21 |
-| bee_orm | 225 |
+| bee_orm | 231 |
 | bee_orm_macro | 27 |
 | bee_session | 3 |
-| bee_router | 87 |
+| bee_router | 88 |
 | bee_cli | 31 |
 
 ## نداء دعم

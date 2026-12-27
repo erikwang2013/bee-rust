@@ -143,9 +143,9 @@ Contrato de caché:
 
 ### Idempotencia / replay
 
-`Router::idempotency(IdempotencyConfig::new(cache))` es un middleware opt-in para peticiones no `GET`/`HEAD` que llevan la cabecera `Idempotency-Key`; las peticiones sin esa cabecera pasan sin más. Las claves se validan en la frontera: 1–128 caracteres ASCII alfanuméricos o `-_.`; las claves inválidas devuelven `400` sin ejecutar el handler. La clave de caché es un hash opaco de método, ruta/query, `Host`, `Authorization`, `Cookie`, la clave de idempotencia y el cuerpo de la petición.
+`Router::idempotency(IdempotencyConfig::new(cache))` es un middleware opt-in para peticiones no `GET`/`HEAD` que llevan la cabecera `Idempotency-Key`; las peticiones sin esa cabecera pasan sin más. Las claves se validan en la frontera: 1–128 caracteres ASCII alfanuméricos o `-_.`; las claves inválidas devuelven `400` sin ejecutar el handler. La clave de caché es un hash opaco de método, ruta/query, `Host`, `Authorization`, `Cookie`, `Accept`, `Content-Type`, la clave de idempotencia y el cuerpo de la petición.
 
-El cuerpo de la petición se almacena en búfer para calcular el hash, hasta `max_request_body` (2 MiB por defecto), y se entrega sin cambios al handler; los cuerpos demasiado grandes o ilegibles devuelven `413` con `x-bee-idempotency: body-too-large` sin ejecutar el handler. Las respuestas `2xx` completadas con tamaño exacto del cuerpo ≤ `max_body` (1 MiB por defecto) se guardan durante `ttl` (24h por defecto); las respuestas con `Set-Cookie` o `Vary` no se cachean. Antes de guardar se eliminan las cabeceras hop-by-hop, `Content-Length` y `Date`; el replay reconstruye el cuerpo y las cabeceras y añade `x-bee-idempotency: replayed`. Una petición duplicada para una clave en curso en el mismo proceso devuelve `409` con `x-bee-idempotency: in-progress`; un guard RAII libera la clave al completarse, en pánico o al hacer drop. Las operaciones get/set de caché se limitan con `cache_timeout` (2s por defecto; timeout/error de get = miss, timeout/error de set = omitir caché). La capa queda dentro del timeout de 30s del router, mientras que `latency` sigue siendo la más externa.
+El cuerpo de la petición se almacena en búfer para calcular el hash, hasta `max_request_body` (2 MiB por defecto), y se entrega sin cambios al handler; los cuerpos demasiado grandes o ilegibles devuelven `413` con `x-bee-idempotency: body-too-large` sin ejecutar el handler. Las respuestas `2xx` completadas con tamaño exacto del cuerpo ≤ `max_body` (1 MiB por defecto) se guardan durante `ttl` (24h por defecto); las respuestas con `Set-Cookie` o `Vary` no se cachean, ni tampoco las que tienen una directiva `no-store`, `private` o `no-cache` en `Cache-Control`. Antes de guardar se eliminan las cabeceras hop-by-hop, `Content-Length`, `Date` y `Age`; el replay reconstruye el cuerpo y las cabeceras y añade `x-bee-idempotency: replayed`. La decodificación rechaza las entradas cacheadas que contienen `Set-Cookie` o `Vary` y las trata como miss. Una petición duplicada para una clave en curso en el mismo proceso devuelve `409` con `x-bee-idempotency: in-progress`; un guard RAII libera la clave al completarse, en pánico o al hacer drop. Las operaciones get/set de caché se limitan con `cache_timeout` (2s por defecto; timeout/error de get = miss, timeout/error de set = omitir caché). La capa queda dentro del timeout de 30s del router, mientras que `latency` sigue siendo la más externa.
 
 Constructores de configuración: `.ttl(Duration)` (≥ 1s), `.max_body(usize)`, `.max_request_body(usize)`, `.cache_timeout(Duration)` (> 0).
 
@@ -166,7 +166,7 @@ let app = Router::new()
     .ns("/api", |ns| ns.post("/orders", create_order));
 ```
 
-> Limitación: la protección contra duplicados en curso es por proceso; los duplicados entre procesos que comparten caché pueden competir (use un bloqueo compartido o enrute por clave). Solo se cachean las respuestas `2xx` sin `Set-Cookie`/`Vary`.
+> Limitación: la protección contra duplicados en curso es por proceso; los duplicados entre procesos que comparten caché pueden competir (use un bloqueo compartido o enrute por clave). Solo se cachean las respuestas `2xx` sin `Set-Cookie`/`Vary` ni una directiva `no-store`/`private`/`no-cache` en `Cache-Control`.
 
 ## Detección de seguridad (feature `security`)
 
@@ -483,7 +483,7 @@ let v = cache.get("k").await?;
 
 `get_or_load(key, ttl, loader)` recibe un loader que devuelve `Future<Output = Result<Option<Vec<u8>>, CacheError>>`. Un singleflight por clave dentro del proceso (anti-breakdown) ejecuta un solo loader para llamadores concurrentes de la misma clave; `Ok(None)` guarda un marcador negativo durante `negative_ttl` (anti-penetration); los TTL positivos y negativos reciben jitter ± (anti-avalanche); los errores de caché degradan al loader (errores de get = miss, errores de set/delete se ignoran). Cancelar al líder despierta a los esperadores y limpia el slot en vuelo; `Err` no se cachea y se propaga al líder y a los esperadores.
 
-`invalidate(key)` borra el valor y el marcador negativo (ignora `NotFound`, propaga otros errores) y avanza una época para que las cargas en curso no guarden resultados obsoletos.
+Los stores de caché y `invalidate(key)` se serializan por clave (bloqueos asíncronos con franjas); `invalidate(key)` borra el valor y el marcador negativo (ignora `NotFound`, propaga otros errores) y retira el singleflight en vuelo de la clave, de modo que los esperadores reintentan y los llamadores que llegan tras la invalidación recargan de nuevo. Un store en carrera no puede reescribir datos obsoletos, y las claves no relacionadas no se ven suprimidas.
 
 Espacios de nombres reservados: `bee:protect:val:<key>` / `bee:protect:neg:<key>` (los usuarios directos de la caché, las sesiones y latency no se ven afectados).
 
@@ -504,7 +504,7 @@ let value = protected
 protected.invalidate("user:42").await?;
 ```
 
-> Limitación: el singleflight es por proceso; entre instancias use `RedisLock` o enrutamiento pegajoso. La época de invalidación también es por proceso.
+> Limitación: el singleflight y el estado de serialización por clave son por proceso; entre instancias use `RedisLock` o enrutamiento pegajoso.
 
 **Motor de búsqueda (implementado, opt-in):**
 ```rust

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 erik <erik@erik.xyz> — https://erik.xyz
 use super::*;
-use axum::http::header::{CONNECTION, DATE};
+use axum::http::header::{CACHE_CONTROL, CONNECTION, DATE, SET_COOKIE, VARY};
 
 fn key_for(method: Method, uri: &str, headers: &[(&str, &str)], key: &str, body: &[u8]) -> String {
     let mut builder = Request::builder().method(method).uri(uri);
@@ -9,6 +9,18 @@ fn key_for(method: Method, uri: &str, headers: &[(&str, &str)], key: &str, body:
     }
     let (parts, _) = builder.body(Body::empty()).unwrap().into_parts();
     cache_key(&parts, key, body)
+}
+
+fn entry_with_header(name: &str, value: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&200u16.to_be_bytes());
+    out.extend_from_slice(&1u16.to_be_bytes());
+    out.extend_from_slice(&(name.len() as u16).to_be_bytes());
+    out.extend_from_slice(name.as_bytes());
+    out.extend_from_slice(&(value.len() as u32).to_be_bytes());
+    out.extend_from_slice(value.as_bytes());
+    out
 }
 
 #[test]
@@ -55,14 +67,65 @@ fn cache_key_is_stable_opaque_and_scoped() {
             "raw-secret",
             b"body",
         ),
+        key_for(
+            Method::POST,
+            "/a?x=1",
+            &[("host", "example.com"), ("accept", "application/json")],
+            "raw-secret",
+            b"body",
+        ),
+        key_for(
+            Method::POST,
+            "/a?x=1",
+            &[("host", "example.com"), ("content-type", "application/json")],
+            "raw-secret",
+            b"body",
+        ),
     ];
     for variant in &variants {
         assert_ne!(&base, variant);
     }
-    // Different Authorization values must not alias.
+    // Different Authorization/Accept/Content-Type values must not alias, and
+    // repeated headers are counted.
     let auth_a = key_for(Method::POST, "/a", &[("authorization", "Bearer a")], "k", b"");
     let auth_b = key_for(Method::POST, "/a", &[("authorization", "Bearer b")], "k", b"");
     assert_ne!(auth_a, auth_b);
+    let accept_a = key_for(Method::POST, "/a", &[("accept", "application/json")], "k", b"");
+    let accept_b = key_for(Method::POST, "/a", &[("accept", "text/plain")], "k", b"");
+    let accept_twice = key_for(
+        Method::POST,
+        "/a",
+        &[("accept", "application/json"), ("accept", "application/json")],
+        "k",
+        b"",
+    );
+    assert_ne!(accept_a, accept_b);
+    assert_ne!(accept_a, accept_twice);
+    let ct_a = key_for(Method::POST, "/a", &[("content-type", "application/json")], "k", b"");
+    let ct_b = key_for(Method::POST, "/a", &[("content-type", "text/plain")], "k", b"");
+    assert_ne!(ct_a, ct_b);
+}
+
+#[test]
+fn cache_control_directives_are_detected() {
+    let mut headers = HeaderMap::new();
+    assert!(!cache_control_forbids(&headers));
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("public, max-age=60"));
+    assert!(!cache_control_forbids(&headers));
+    for directive in [
+        "no-store",
+        "max-age=0, No-Store",
+        "private",
+        "public, PRIVATE=\"Set-Cookie\"",
+        "no-cache",
+        " max-age=0 , no-cache=\"foo\" ",
+    ] {
+        headers.insert(CACHE_CONTROL, HeaderValue::from_str(directive).unwrap());
+        assert!(cache_control_forbids(&headers), "{directive}");
+    }
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("max-age=60"));
+    headers.append(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    assert!(cache_control_forbids(&headers));
 }
 
 #[test]
@@ -74,6 +137,7 @@ fn entry_roundtrip_strips_hop_by_hop_and_preserves_others() {
     headers.insert(CONNECTION, HeaderValue::from_static("keep-alive"));
     headers.insert("content-length", HeaderValue::from_static("11"));
     headers.insert(DATE, HeaderValue::from_static("Mon, 01 Jan 2026 00:00:00 GMT"));
+    headers.insert("age", HeaderValue::from_static("120"));
     headers.insert("transfer-encoding", HeaderValue::from_static("chunked"));
 
     let encoded = encode(StatusCode::CREATED, &headers, b"{\"ok\":true}").unwrap();
@@ -82,7 +146,9 @@ fn entry_roundtrip_strips_hop_by_hop_and_preserves_others() {
     assert_eq!(entry.body, b"{\"ok\":true}");
     assert_eq!(entry.headers.get(CONTENT_TYPE).unwrap(), "application/json");
     assert_eq!(entry.headers.get_all("x-multi").iter().count(), 2);
-    for stripped in [CONNECTION.as_str(), "content-length", DATE.as_str(), "transfer-encoding"] {
+    for stripped in
+        [CONNECTION.as_str(), "content-length", DATE.as_str(), "age", "transfer-encoding"]
+    {
         assert!(entry.headers.get(stripped).is_none(), "{stripped}");
     }
 
@@ -128,16 +194,14 @@ fn malformed_entries_decode_to_none() {
     bad_len.extend_from_slice(&u32::MAX.to_be_bytes());
     assert!(decode(&bad_len, DEFAULT_MAX_BODY).is_none());
 
-    // A stored hop-by-hop header is treated as corrupt.
-    let mut forbidden = Vec::new();
-    forbidden.extend_from_slice(MAGIC);
-    forbidden.extend_from_slice(&200u16.to_be_bytes());
-    forbidden.extend_from_slice(&1u16.to_be_bytes());
-    forbidden.extend_from_slice(&(CONNECTION.as_str().len() as u16).to_be_bytes());
-    forbidden.extend_from_slice(CONNECTION.as_str().as_bytes());
-    forbidden.extend_from_slice(&5u32.to_be_bytes());
-    forbidden.extend_from_slice(b"close");
-    assert!(decode(&forbidden, DEFAULT_MAX_BODY).is_none());
+    // Stored hop-by-hop/Set-Cookie/Vary headers are treated as corrupt.
+    for (name, value) in [
+        (CONNECTION.as_str(), "close"),
+        (SET_COOKIE.as_str(), "session=abc"),
+        (VARY.as_str(), "accept"),
+    ] {
+        assert!(decode(&entry_with_header(name, value), DEFAULT_MAX_BODY).is_none(), "{name}");
+    }
 }
 
 #[test]

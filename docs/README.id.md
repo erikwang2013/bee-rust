@@ -193,7 +193,7 @@ Controller MVC: trait `Controller` + `Context`, mendukung namespace rute, regist
 - Pengalihan / pembatalan: `ctx.redirect()` / `ctx.abort()`
 - Sesi dan parameter: `ctx.session` / `ctx.session_mut()`
 - Anggaran latensi (opsional): `Router::latency(LatencyConfig::new(cache))` memberi GET/HEAD anggaran total default 6 ms (4 ms handler + 2 ms cadangan cache-fallback); respons publik di-cache dan diputar ulang saat timeout dengan `X-Bee-Cache: stale`, atau permintaan mengembalikan 504. Operasi tulis tetap memakai timeout 30 s; `LatencyStats` mengekspos P50/P99.
-- Pemutaran ulang idempoten (opsional): `Router::idempotency(IdempotencyConfig::new(cache))` mewajibkan `Idempotency-Key` pada permintaan non-GET/HEAD (1–128 karakter alfanumerik ASCII atau `-_.`, selain itu 400); kunci yang di-hash dibatasi oleh method, path, `Host`, `Authorization`, `Cookie`, dan body; respons 2xx yang selesai (≤ 1 MiB) diputar ulang dengan `X-Bee-Idempotency: replayed`, body permintaan yang terlalu besar mengembalikan 413, dan duplikat yang sedang berjalan mengembalikan 409 `in-progress`; I/O cache dibatasi timeout 2 s.
+- Pemutaran ulang idempoten (opsional): `Router::idempotency(IdempotencyConfig::new(cache))` mewajibkan `Idempotency-Key` pada permintaan non-GET/HEAD (1–128 karakter alfanumerik ASCII atau `-_.`, selain itu 400); kunci yang di-hash dibatasi oleh method, path, `Host`, `Authorization`, `Cookie`, `Accept`, `Content-Type`, dan body; respons 2xx yang selesai (≤ 1 MiB) diputar ulang dengan `X-Bee-Idempotency: replayed`, dengan `Age` dihapus saat pemutaran ulang; respons yang `Cache-Control`-nya memuat `no-store` / `private` / `no-cache` tidak di-cache; body permintaan yang terlalu besar mengembalikan 413, dan duplikat yang sedang berjalan mengembalikan 409 `in-progress`; I/O cache dibatasi timeout 2 s.
 
 ### Deteksi Keamanan (fitur `security`)
 
@@ -213,7 +213,7 @@ Macro turunan `#[derive(Config)]`, mendukung pemuatan INI dan hot-reload.
 
 ### Mesin Penyimpanan
 
-Abstraksi trait terpadu untuk KV / Cache (Redis / Memcached), mesin pencarian (Elasticsearch / OpenSearch / ClickHouse), basis data graf (Neo4j / NebulaGraph / ArangoDB), dan basis data deret waktu (InfluxDB / IoTDB / QuestDB), dengan driver dikompilasi di balik feature gate. Backend Redis memakai pool koneksi sungguhan (`deadpool-redis`), dan `bee_kv::RedisLock` menyediakan distributed lock (akuisisi `SET NX PX` + pelepasan Lua, penantian `acquire` yang terbatas, dan pembaruan otomatis `try_lock_with_watchdog`). Pool Redis mengekspos `status()` / `RedisPoolStatus` dan `RedisOptions` dengan timeout respons yang dapat dikonfigurasi; `redis-tls` mengaktifkan `rediss://` dan kredensial ACL di URL; `redis-sentinel` / `redis-cluster` menambahkan backend KV/cache Sentinel dan Cluster. URL Sentinel pertama juga memasok kredensial ACL, database, protokol, dan TLS untuk koneksi master; koneksi pool tetap didaur ulang melalui PING tanpa pemeriksaan peran, sehingga master lama yang diturunkan dan masih dapat dijangkau bisa terus melayani. Perintah Cluster tidak dibatasi oleh timeout respons. `bee_cache::ProtectedCache` menambahkan `get_or_load(key, ttl, loader)` bergaya cache-aside dengan singleflight per kunci di dalam proses (mencegah breakdown), negative caching (`negative_ttl`, default 30 s, mencegah penetration), TTL jitter (`ttl_jitter`, default ±10%, mencegah avalanche), dan `invalidate(key)` dengan pemeriksaan epoch; ini mencadangkan namespace `bee:protect:val:` / `bee:protect:neg:`. Singleflight hanya berlaku dalam satu proses — gunakan `RedisLock` antar-instans.
+Abstraksi trait terpadu untuk KV / Cache (Redis / Memcached), mesin pencarian (Elasticsearch / OpenSearch / ClickHouse), basis data graf (Neo4j / NebulaGraph / ArangoDB), dan basis data deret waktu (InfluxDB / IoTDB / QuestDB), dengan driver dikompilasi di balik feature gate. Backend Redis memakai pool koneksi sungguhan (`deadpool-redis`), dan `bee_kv::RedisLock` menyediakan distributed lock (akuisisi `SET NX PX` + pelepasan Lua, penantian `acquire` yang terbatas, dan pembaruan otomatis `try_lock_with_watchdog`). Pool Redis mengekspos `status()` / `RedisPoolStatus` dan `RedisOptions` dengan timeout respons yang dapat dikonfigurasi; `redis-tls` mengaktifkan `rediss://` dan kredensial ACL di URL; `redis-sentinel` / `redis-cluster` menambahkan backend KV/cache Sentinel dan Cluster. URL Sentinel pertama juga memasok kredensial ACL, database, protokol, dan TLS untuk koneksi master; koneksi pool tetap didaur ulang melalui PING tanpa pemeriksaan peran, sehingga master lama yang diturunkan dan masih dapat dijangkau bisa terus melayani. Perintah Cluster tidak dibatasi oleh timeout respons. `bee_cache::ProtectedCache` menambahkan `get_or_load(key, ttl, loader)` bergaya cache-aside dengan singleflight per kunci di dalam proses (mencegah breakdown), negative caching (`negative_ttl`, default 30 s, mencegah penetration), TTL jitter (`ttl_jitter`, default ±10%, mencegah avalanche), dan `invalidate(key)` yang diserialkan per kunci dengan penulisan cache, menghentikan singleflight yang sedang berjalan, serta membuat pemanggil setelah invalidasi memuat ulang data segar tanpa memengaruhi kunci lain; ini mencadangkan namespace `bee:protect:val:` / `bee:protect:neg:`. Singleflight hanya berlaku dalam satu proses — gunakan `RedisLock` antar-instans.
 
 ### Session, Logging, Template
 
@@ -266,7 +266,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.8.0", features = ["full"] }
+bee_rust = { version = "1.8.1", features = ["full"] }
 ```
 
 ## Catatan Teknis
@@ -300,14 +300,14 @@ bee_rust = { version = "1.8.0", features = ["full"] }
 | Crate | Fungsi | Sebanding dengan Beego |
 |-------|------|-----------|
 | `bee_rust` | meta crate, pintu masuk terpadu | — |
-| `bee_router` | Routing + Controller + Context + Filter + pemutaran ulang idempoten | `server/web`, `context` |
+| `bee_router` | Routing + Controller + Context + Filter + pemutaran ulang idempoten (menghormati Cache-Control) | `server/web`, `context` |
 | `bee_orm` | ORM + QuerySet + CheckedConn transaksional | `client/orm` |
 | `bee_kv` | Abstraksi terpadu KV/Cache | `client/cache` (perluasan) |
 | `bee_search` | Mesin pencarian/analitik | — (baru) |
 | `bee_graph` | Basis data graf | — (baru) |
 | `bee_tsdb` | Basis data deret waktu | — (baru) |
 | `bee_config` | Manajemen konfigurasi + hot-reload | `client/config` |
-| `bee_cache` | Abstraksi cache + ProtectedCache (singleflight / negative cache / jitter) | `client/cache` |
+| `bee_cache` | Abstraksi cache + ProtectedCache (singleflight / negative cache / jitter / invalidasi terserialisasi per kunci) | `client/cache` |
 | `bee_session` | Manajemen Session (Memory/Redis diimplementasikan; Cookie/Database direncanakan) | `server/web/session` |
 | `bee_logs` | Logging | `logs` |
 | `bee_template` | Rendering template | — (ditingkatkan) |
@@ -315,22 +315,22 @@ bee_rust = { version = "1.8.0", features = ["full"] }
 
 ### Cakupan Pengujian
 
-Seluruh 530 pengujian di repositori lolos:
+Seluruh 539 pengujian di repositori lolos:
 
 | Crate | Jumlah Pengujian |
 |-------|--------|
 | bee_config | 10 |
-| bee_cache | 40 |
+| bee_cache | 42 |
 | bee_template | 2 |
 | bee_logs | 3 |
 | bee_kv | 37 |
 | bee_search | 23 |
 | bee_graph | 21 |
 | bee_tsdb | 21 |
-| bee_orm | 225 |
+| bee_orm | 231 |
 | bee_orm_macro | 27 |
 | bee_session | 3 |
-| bee_router | 87 |
+| bee_router | 88 |
 | bee_cli | 31 |
 
 ## Dukungan

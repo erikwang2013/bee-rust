@@ -143,9 +143,9 @@ Kontrak cache:
 
 ### Idempotensi / replay
 
-`Router::idempotency(IdempotencyConfig::new(cache))` adalah middleware opt-in untuk permintaan non-`GET`/`HEAD` yang membawa header `Idempotency-Key`; permintaan tanpa header itu dilewatkan begitu saja. Key divalidasi di batas: 1–128 karakter alfanumerik ASCII atau `-_.`; key tidak valid mengembalikan `400` tanpa menjalankan handler. Key cache adalah hash buram dari method, path/query, `Host`, `Authorization`, `Cookie`, key idempotensi, dan body permintaan.
+`Router::idempotency(IdempotencyConfig::new(cache))` adalah middleware opt-in untuk permintaan non-`GET`/`HEAD` yang membawa header `Idempotency-Key`; permintaan tanpa header itu dilewatkan begitu saja. Key divalidasi di batas: 1–128 karakter alfanumerik ASCII atau `-_.`; key tidak valid mengembalikan `400` tanpa menjalankan handler. Key cache adalah hash buram dari method, path/query, `Host`, `Authorization`, `Cookie`, `Accept`, `Content-Type`, key idempotensi, dan body permintaan.
 
-Body permintaan di-buffer untuk di-hash hingga `max_request_body` (default 2 MiB), lalu diteruskan tanpa diubah ke handler; body yang terlalu besar atau tidak terbaca mengembalikan `413` dengan `x-bee-idempotency: body-too-large` tanpa menjalankan handler. Respons `2xx` yang selesai dengan ukuran body eksak ≤ `max_body` (default 1 MiB) disimpan selama `ttl` (default 24h); respons dengan `Set-Cookie` atau `Vary` tidak di-cache. Sebelum disimpan, header hop-by-hop, `Content-Length`, dan `Date` dihapus; replay membangun ulang body dan header serta menambahkan `x-bee-idempotency: replayed`. Permintaan duplikat untuk key yang sedang berjalan di proses yang sama mengembalikan `409` dengan `x-bee-idempotency: in-progress`; guard RAII melepaskan key saat selesai, panic, atau drop. get/set cache dibatasi oleh `cache_timeout` (default 2s; timeout/error get = miss, timeout/error set = lewati cache). Lapisan ini berada di dalam timeout 30s router, sedangkan `latency` tetap paling luar.
+Body permintaan di-buffer untuk di-hash hingga `max_request_body` (default 2 MiB), lalu diteruskan tanpa diubah ke handler; body yang terlalu besar atau tidak terbaca mengembalikan `413` dengan `x-bee-idempotency: body-too-large` tanpa menjalankan handler. Respons `2xx` yang selesai dengan ukuran body eksak ≤ `max_body` (default 1 MiB) disimpan selama `ttl` (default 24h); respons dengan `Set-Cookie` atau `Vary`, serta respons yang `Cache-Control`-nya memuat direktif `no-store`, `private`, atau `no-cache`, tidak di-cache. Sebelum disimpan, header hop-by-hop, `Content-Length`, `Date`, dan `Age` dihapus; replay membangun ulang body dan header serta menambahkan `x-bee-idempotency: replayed`. Decode menolak entri cache yang berisi `Set-Cookie` atau `Vary` dan memperlakukannya sebagai miss. Permintaan duplikat untuk key yang sedang berjalan di proses yang sama mengembalikan `409` dengan `x-bee-idempotency: in-progress`; guard RAII melepaskan key saat selesai, panic, atau drop. get/set cache dibatasi oleh `cache_timeout` (default 2s; timeout/error get = miss, timeout/error set = lewati cache). Lapisan ini berada di dalam timeout 30s router, sedangkan `latency` tetap paling luar.
 
 Builder konfigurasi: `.ttl(Duration)` (≥ 1s), `.max_body(usize)`, `.max_request_body(usize)`, `.cache_timeout(Duration)` (> 0).
 
@@ -166,7 +166,7 @@ let app = Router::new()
     .ns("/api", |ns| ns.post("/orders", create_order));
 ```
 
-> Batasan: guard duplikat in-flight bersifat per-proses; duplikat lintas proses yang berbagi cache bisa balapan (gunakan lock bersama atau routing berdasarkan key). Hanya respons `2xx` tanpa `Set-Cookie`/`Vary` yang di-cache.
+> Batasan: guard duplikat in-flight bersifat per-proses; duplikat lintas proses yang berbagi cache bisa balapan (gunakan lock bersama atau routing berdasarkan key). Hanya respons `2xx` tanpa `Set-Cookie`/`Vary` dan tanpa direktif `no-store`/`private`/`no-cache` di `Cache-Control` yang di-cache.
 
 ## Deteksi Keamanan (fitur `security`)
 
@@ -483,7 +483,7 @@ let v = cache.get("k").await?;
 
 `get_or_load(key, ttl, loader)` memakai loader yang mengembalikan `Future<Output = Result<Option<Vec<u8>>, CacheError>>`. Singleflight per-key dalam proses (anti-breakdown) menjalankan satu loader untuk pemanggil bersamaan dengan key yang sama; `Ok(None)` menyimpan penanda negatif selama `negative_ttl` (anti-penetration); TTL positif dan negatif diberi jitter ± (anti-avalanche); error cache turun ke loader (error get = miss, error set/delete diabaikan). Pembatalan leader membangunkan penunggu dan membersihkan slot in-flight; `Err` tidak di-cache dan diteruskan ke leader dan penunggu.
 
-`invalidate(key)` menghapus nilai dan penanda negatif (mengabaikan `NotFound`, meneruskan error lain) serta menaikkan epoch agar load yang balapan tidak menyimpan hasil basi.
+Penyimpanan cache dan `invalidate(key)` diserialkan per-key (async lock berjalur); `invalidate(key)` menghapus nilai dan penanda negatif (mengabaikan `NotFound`, meneruskan error lain) dan memensiunkan singleflight yang sedang berjalan untuk key itu, sehingga penunggu mencoba ulang dan pemanggil yang datang setelah invalidasi memuat ulang. Penyimpanan yang balapan tidak dapat menulis balik data basi, dan key lain yang tidak terkait tidak ditekan.
 
 Namespace key yang dicadangkan: `bee:protect:val:<key>` / `bee:protect:neg:<key>` (pengguna cache mentah, sesi, dan latency tidak terpengaruh).
 
@@ -504,7 +504,7 @@ let value = protected
 protected.invalidate("user:42").await?;
 ```
 
-> Batasan: singleflight bersifat per-proses; antar-instans gunakan `RedisLock` atau routing sticky. Epoch invalidate juga per-proses.
+> Batasan: singleflight dan state serialisasi per-key bersifat per-proses; antar-instans gunakan `RedisLock` atau routing sticky.
 
 **Mesin pencarian (terimplementasi, opt-in):**
 ```rust

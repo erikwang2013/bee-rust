@@ -143,9 +143,9 @@ async fn feed() -> impl IntoResponse {
 
 ### 멱등성 / 재생
 
-`Router::idempotency(IdempotencyConfig::new(cache))`는 `Idempotency-Key` 헤더가 있는 비`GET`/`HEAD` 요청을 위한 opt-in 미들웨어입니다. 헤더가 없는 요청은 그대로 통과합니다. 키는 경계에서 검증되며 1~128자의 ASCII 영숫자 또는 `-_.`만 허용; 잘못된 키는 핸들러를 실행하지 않고 `400`을 반환합니다. 캐시 키는 메서드, 경로/쿼리, `Host`, `Authorization`, `Cookie`, 멱등 키, 요청 본문의 불투명 해시입니다.
+`Router::idempotency(IdempotencyConfig::new(cache))`는 `Idempotency-Key` 헤더가 있는 비`GET`/`HEAD` 요청을 위한 opt-in 미들웨어입니다. 헤더가 없는 요청은 그대로 통과합니다. 키는 경계에서 검증되며 1~128자의 ASCII 영숫자 또는 `-_.`만 허용; 잘못된 키는 핸들러를 실행하지 않고 `400`을 반환합니다. 캐시 키는 메서드, 경로/쿼리, `Host`, `Authorization`, `Cookie`, `Accept`, `Content-Type`, 멱등 키, 요청 본문의 불투명 해시입니다.
 
-요청 본문은 해시 계산을 위해 `max_request_body`(기본 2 MiB)까지 버퍼링된 뒤 변경 없이 핸들러에 전달됩니다. 초과하거나 읽을 수 없는 본문은 핸들러를 실행하지 않고 `413`과 `x-bee-idempotency: body-too-large`를 반환합니다. 완료된 `2xx` 응답 중 정확한 본문 크기가 `max_body`(기본 1 MiB) 이하인 것은 `ttl`(기본 24h) 동안 저장됩니다. `Set-Cookie` 또는 `Vary`가 있는 응답은 캐시하지 않습니다. 저장 전에 hop-by-hop 헤더, `Content-Length`, `Date`를 제거하고, 재생은 본문과 헤더를 재구성하며 `x-bee-idempotency: replayed`를 추가합니다. 같은 프로세스에서 이미 진행 중인 키에 대한 중복 요청은 `409`와 `x-bee-idempotency: in-progress`를 반환합니다. RAII 가드가 완료·panic·drop 시 키를 해제합니다. 캐시 get/set은 `cache_timeout`(기본 2s)으로 제한됩니다(get 타임아웃/오류는 miss, set 타임아웃/오류는 캐시 생략). 이 레이어는 라우터의 30s 타임아웃 안에 있으며 `latency`는 여전히 최외곽입니다.
+요청 본문은 해시 계산을 위해 `max_request_body`(기본 2 MiB)까지 버퍼링된 뒤 변경 없이 핸들러에 전달됩니다. 초과하거나 읽을 수 없는 본문은 핸들러를 실행하지 않고 `413`과 `x-bee-idempotency: body-too-large`를 반환합니다. 완료된 `2xx` 응답 중 정확한 본문 크기가 `max_body`(기본 1 MiB) 이하인 것은 `ttl`(기본 24h) 동안 저장됩니다. `Set-Cookie` 또는 `Vary`가 있는 응답, 그리고 `Cache-Control`에 `no-store`·`private`·`no-cache` 지시자가 있는 응답은 캐시하지 않습니다. 저장 전에 hop-by-hop 헤더, `Content-Length`, `Date`, `Age`를 제거하고, 재생은 본문과 헤더를 재구성하며 `x-bee-idempotency: replayed`를 추가합니다. 디코딩 시 `Set-Cookie` 또는 `Vary`를 포함한 캐시 항목은 거부하고 miss로 처리합니다. 같은 프로세스에서 이미 진행 중인 키에 대한 중복 요청은 `409`와 `x-bee-idempotency: in-progress`를 반환합니다. RAII 가드가 완료·panic·drop 시 키를 해제합니다. 캐시 get/set은 `cache_timeout`(기본 2s)으로 제한됩니다(get 타임아웃/오류는 miss, set 타임아웃/오류는 캐시 생략). 이 레이어는 라우터의 30s 타임아웃 안에 있으며 `latency`는 여전히 최외곽입니다.
 
 구성 빌더: `.ttl(Duration)`(≥1s), `.max_body(usize)`, `.max_request_body(usize)`, `.cache_timeout(Duration)`(>0).
 
@@ -166,7 +166,7 @@ let app = Router::new()
     .ns("/api", |ns| ns.post("/orders", create_order));
 ```
 
-> 제한: 중복 in-flight 가드는 프로세스 단위입니다. 캐시를 공유하는 프로세스 간 중복은 경쟁할 수 있으니 공유 잠금이나 키 기반 라우팅을 사용하세요. 캐시되는 것은 `Set-Cookie`/`Vary`가 없는 `2xx` 응답뿐입니다.
+> 제한: 중복 in-flight 가드는 프로세스 단위입니다. 캐시를 공유하는 프로세스 간 중복은 경쟁할 수 있으니 공유 잠금이나 키 기반 라우팅을 사용하세요. 캐시되는 것은 `Set-Cookie`/`Vary`가 없고 `Cache-Control`에 `no-store`/`private`/`no-cache` 지시자도 없는 `2xx` 응답뿐입니다.
 
 ## 보안 감지 (`security` feature)
 
@@ -483,7 +483,7 @@ let v = cache.get("k").await?;
 
 `get_or_load(key, ttl, loader)`의 loader는 `Future<Output = Result<Option<Vec<u8>>, CacheError>>`를 반환합니다. 키별 프로세스 내 singleflight(breakdown 방어)로 같은 키의 동시 호출자는 하나의 loader 실행을 공유합니다; `Ok(None)`은 `negative_ttl` 동안 네거티브 마커를 저장(penetration 방어); 양수·음수 TTL에 ± jitter 적용(avalanche 방어); 캐시 오류는 loader로 저하됩니다(get 오류는 miss, set/delete 오류는 무시). 리더 취소는 대기자를 깨우고 in-flight 슬롯을 비웁니다; `Err`는 캐시되지 않으며 리더와 대기자 모두에게 전파됩니다.
 
-`invalidate(key)`는 값과 네거티브 마커를 삭제하고(`NotFound`는 무시, 다른 오류는 전파) epoch를 증가시켜 경쟁 중인 로드가 오래된 결과를 저장하지 않게 합니다.
+캐시 저장과 `invalidate(key)`는 키별로 직렬화됩니다(스트라이프 비동기 잠금); `invalidate(key)`는 값과 네거티브 마커를 삭제하고(`NotFound`는 무시, 다른 오류는 전파) 해당 키의 진행 중 singleflight를 퇴역시켜 대기자가 재시도하고 무효화 후 새로 도착한 호출자가 새로 로드하게 합니다. 경쟁 중인 저장은 오래된 데이터를 되쓰지 못하며, 무관한 키는 억제되지 않습니다.
 
 예약된 키 네임스페이스: `bee:protect:val:<key>` / `bee:protect:neg:<key>`(원시 캐시 사용자, Session, latency는 영향 없음).
 
@@ -504,7 +504,7 @@ let value = protected
 protected.invalidate("user:42").await?;
 ```
 
-> 제한: singleflight는 프로세스 단위입니다. 인스턴스 간에는 `RedisLock` 또는 스티키 라우팅을 사용하세요. invalidate epoch도 프로세스 단위입니다.
+> 제한: singleflight와 키별 직렬화 상태는 프로세스 단위입니다. 인스턴스 간에는 `RedisLock` 또는 스티키 라우팅을 사용하세요.
 
 **검색 엔진 (구현 완료, opt-in):**
 ```rust

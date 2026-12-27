@@ -4,6 +4,12 @@
 
 > 版本策略：项目处于 1.x 期间，次版本可能包含破坏性 API 变更；如果对 `OrmError` 做穷举 match，请锁定精确版本。参见 1.3.0 与 1.6.0。
 
+## [1.8.1] — 2026-12-28
+
+### 修复
+- `bee_cache`：`ProtectedCache` 按 key 串行化缓存写入与 `invalidate(key)`；失效会移除在途单飞，让失效后的新调用重新加载，因此与失效竞态的写入不会写回旧值，不同 key 也不再被互相抑制。
+- `bee_router`：幂等中间件不再缓存带 `Cache-Control: no-store` / `private` / `no-cache` 的响应，缓存键纳入 `Accept` 与 `Content-Type`，存储响应时剥离 `Age`，并拒绝缓存中包含 `Set-Cookie` 或 `Vary` 的条目。
+
 ## [1.8.0] — 2026-12-28
 
 ### 新增

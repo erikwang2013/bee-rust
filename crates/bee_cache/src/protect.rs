@@ -1,18 +1,21 @@
 // Copyright (c) 2026 erik <erik@erik.xyz> — https://erik.xyz
 use std::collections::HashMap;
-use std::collections::hash_map::RandomState;
+use std::collections::hash_map::{DefaultHasher, RandomState};
 use std::future::Future;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use tokio::sync::Notify;
+use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 use crate::{Cache, CacheError};
 
 const DEFAULT_NEGATIVE_TTL: Duration = Duration::from_secs(30);
 const DEFAULT_TTL_JITTER: f64 = 0.10;
+/// Stripes serialize cache stores and `invalidate` deletes per key; distinct
+/// keys only share a lock on a hash collision.
+const STRIPE_COUNT: usize = 64;
 
 /// Reserved key namespace: values live at `bee:protect:val:<key>` and negative
 /// markers at `bee:protect:neg:<key>`. Prefixing both sides keeps any user key
@@ -93,8 +96,8 @@ impl Drop for LeaderGuard<'_> {
         }
         // Record cancellation in the shared outcome so a waiter that grabbed the
         // flight before this notification can still observe it (no lost wakeup).
+        self.cache.remove_if_current(self.key, &self.flight);
         *self.flight.outcome.lock().unwrap() = Some(FlightOutcome::Cancelled);
-        self.cache.inflight.lock().unwrap().remove(self.key);
         self.flight.done.notify_waiters();
     }
 }
@@ -105,7 +108,7 @@ pub struct ProtectedCache {
     negative_ttl: Duration,
     ttl_jitter: f64,
     inflight: Mutex<HashMap<String, Arc<Inflight>>>,
-    epoch: AtomicU64,
+    stripes: Vec<AsyncMutex<()>>,
 }
 
 impl ProtectedCache {
@@ -115,7 +118,7 @@ impl ProtectedCache {
             negative_ttl: DEFAULT_NEGATIVE_TTL,
             ttl_jitter: DEFAULT_TTL_JITTER,
             inflight: Mutex::new(HashMap::new()),
-            epoch: AtomicU64::new(0),
+            stripes: (0..STRIPE_COUNT).map(|_| AsyncMutex::new(())).collect(),
         }
     }
 
@@ -142,9 +145,11 @@ impl ProtectedCache {
     /// jittered TTL (clearing the negative marker); `Ok(None)` stores a jittered
     /// negative marker; `Err` is not cached and propagates to leader and waiters.
     /// Dropping the leader future mid-load wakes waiters and clears in-flight state so
-    /// waiters or the next caller retry rather than hang. A load that started before an
-    /// `invalidate` still returns its result but skips the cache store, so stale data is
-    /// never written back after invalidation.
+    /// waiters or the next caller retry rather than hang. `invalidate` retires any
+    /// in-flight flight for the key and serializes with cache stores via a per-key
+    /// stripe lock, so a load started before `invalidate` still returns its result to
+    /// its own caller but never re-caches stale data, and callers arriving after
+    /// `invalidate` start a fresh load instead of joining the stale flight.
     ///
     /// Backend errors are best-effort: get error is a miss, set/delete ignored; loader errors are Err.
     pub async fn get_or_load<F, Fut>(
@@ -199,6 +204,19 @@ impl ProtectedCache {
         }
     }
 
+    fn stripe(&self, key: &str) -> &AsyncMutex<()> {
+        let mut hasher = DefaultHasher::new();
+        key.hash(&mut hasher);
+        &self.stripes[(hasher.finish() as usize) % self.stripes.len()]
+    }
+
+    fn remove_if_current(&self, key: &str, flight: &Arc<Inflight>) {
+        let mut inflight = self.inflight.lock().unwrap();
+        if inflight.get(key).is_some_and(|f| Arc::ptr_eq(f, flight)) {
+            inflight.remove(key);
+        }
+    }
+
     async fn lead<F, Fut>(
         &self,
         key: &str,
@@ -210,37 +228,54 @@ impl ProtectedCache {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<Option<Vec<u8>>, CacheError>>,
     {
-        let epoch = self.epoch.load(Ordering::SeqCst);
         let mut guard =
             LeaderGuard { cache: self, key, flight: Arc::clone(&flight), finished: false };
         let result = loader().await;
-        // An invalidation while the loader ran makes this result stale: skip storing it.
-        if self.epoch.load(Ordering::SeqCst) == epoch {
-            match &result {
-                Ok(Some(value)) => {
-                    let ttl = jittered_ttl(ttl, self.ttl_jitter);
-                    let _ = self.cache.set(&value_key(key), value.clone(), Some(ttl)).await;
-                    let _ = self.cache.delete(&negative_key(key)).await;
-                }
-                Ok(None) => {
-                    let ttl = jittered_ttl(self.negative_ttl, self.ttl_jitter);
-                    let _ = self.cache.set(&negative_key(key), b"1".to_vec(), Some(ttl)).await;
-                }
-                Err(_) => {}
+        let stripe = self.stripe(key).lock().await;
+        let current = {
+            let inflight = self.inflight.lock().unwrap();
+            inflight.get(key).is_some_and(|f| Arc::ptr_eq(f, &flight))
+                && flight.outcome.lock().unwrap().is_none()
+        };
+        if !current {
+            // Invalidated while loading: return our result without storing it or
+            // touching the shared flight (a new flight may own the slot now).
+            guard.finished = true;
+            return result;
+        }
+        match &result {
+            Ok(Some(value)) => {
+                let ttl = jittered_ttl(ttl, self.ttl_jitter);
+                let _ = self.cache.set(&value_key(key), value.clone(), Some(ttl)).await;
+                let _ = self.cache.delete(&negative_key(key)).await;
             }
+            Ok(None) => {
+                let ttl = jittered_ttl(self.negative_ttl, self.ttl_jitter);
+                let _ = self.cache.set(&negative_key(key), b"1".to_vec(), Some(ttl)).await;
+            }
+            Err(_) => {}
         }
         *flight.outcome.lock().unwrap() = Some(FlightOutcome::Done(result.clone()));
-        self.inflight.lock().unwrap().remove(key);
+        self.remove_if_current(key, &flight);
         guard.finished = true;
+        drop(stripe);
         flight.done.notify_waiters();
         result
     }
 
     /// Delete both the cached value and any negative marker; ignore CacheError::NotFound,
-    /// propagate other errors.
+    /// propagate other errors. Also cancels any in-flight load for the key so its stale
+    /// result is neither stored nor handed to callers arriving after this returns.
     pub async fn invalidate(&self, key: &str) -> Result<(), CacheError> {
-        // Bump the epoch before deleting so in-flight loads skip stale writes.
-        self.epoch.fetch_add(1, Ordering::SeqCst);
+        let stripe = self.stripe(key).lock().await;
+        let retired = {
+            let mut inflight = self.inflight.lock().unwrap();
+            inflight.remove(key)
+        };
+        if let Some(flight) = retired {
+            *flight.outcome.lock().unwrap() = Some(FlightOutcome::Cancelled);
+            flight.done.notify_waiters();
+        }
         let mut first_err = None;
         for k in [value_key(key), negative_key(key)] {
             match self.cache.delete(&k).await {
@@ -252,6 +287,7 @@ impl ProtectedCache {
                 }
             }
         }
+        drop(stripe);
         first_err.map_or(Ok(()), Err)
     }
 }

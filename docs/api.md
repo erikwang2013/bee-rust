@@ -147,9 +147,9 @@ async fn feed() -> impl IntoResponse {
 
 ### 幂等 / 重放
 
-`Router::idempotency(IdempotencyConfig::new(cache))` 是 opt-in 中间件，对携带 `Idempotency-Key` 头的非 `GET`/`HEAD` 请求生效；无该头的请求直接放行。键在边界校验：1..=128 个 ASCII 字母数字或 `-_.`；非法键返回 `400`，不执行 handler。缓存键是对 method、路径/查询串、`Host`、`Authorization`、`Cookie`、幂等键与请求体计算的不透明哈希。
+`Router::idempotency(IdempotencyConfig::new(cache))` 是 opt-in 中间件，对携带 `Idempotency-Key` 头的非 `GET`/`HEAD` 请求生效；无该头的请求直接放行。键在边界校验：1..=128 个 ASCII 字母数字或 `-_.`；非法键返回 `400`，不执行 handler。缓存键是对 method、路径/查询串、`Host`、`Authorization`、`Cookie`、`Accept`、`Content-Type`、幂等键与请求体计算的不透明哈希。
 
-请求体会被缓冲以计算哈希，上限 `max_request_body`（默认 2 MiB），随后原样交给 handler；超限或读取失败返回 `413` 并带 `x-bee-idempotency: body-too-large`，不执行 handler。完成的 `2xx` 响应且精确长度 body ≤ `max_body`（默认 1 MiB）会按 `ttl`（默认 24h）存储；带 `Set-Cookie` 或 `Vary` 的响应不缓存。存储前剥离 hop-by-hop 头、`Content-Length` 与 `Date`；重放时重建 body 与 headers 并附加 `x-bee-idempotency: replayed`。同进程内重复的 in-flight 键返回 `409` 并带 `x-bee-idempotency: in-progress`；RAII guard 在完成、panic 或 drop 时释放键。缓存 get/set 受 `cache_timeout`（默认 2s）约束（get 超时/出错按 miss，set 超时/出错跳过缓存）。该层位于 router 的 30s 超时之内，`latency` 仍在最外层。
+请求体会被缓冲以计算哈希，上限 `max_request_body`（默认 2 MiB），随后原样交给 handler；超限或读取失败返回 `413` 并带 `x-bee-idempotency: body-too-large`，不执行 handler。完成的 `2xx` 响应且精确长度 body ≤ `max_body`（默认 1 MiB）会按 `ttl`（默认 24h）存储；带 `Set-Cookie` 或 `Vary` 的响应不缓存；`Cache-Control` 含 `no-store`、`private` 或 `no-cache` 指令的响应同样不缓存。存储前剥离 hop-by-hop 头、`Content-Length`、`Date` 与 `Age`；重放时重建 body 与 headers 并附加 `x-bee-idempotency: replayed`。解码时会拒绝包含 `Set-Cookie` 或 `Vary` 的缓存条目，按 miss 处理。同进程内重复的 in-flight 键返回 `409` 并带 `x-bee-idempotency: in-progress`；RAII guard 在完成、panic 或 drop 时释放键。缓存 get/set 受 `cache_timeout`（默认 2s）约束（get 超时/出错按 miss，set 超时/出错跳过缓存）。该层位于 router 的 30s 超时之内，`latency` 仍在最外层。
 
 配置构造器：`.ttl(Duration)`（≥1s）、`.max_body(usize)`、`.max_request_body(usize)`、`.cache_timeout(Duration)`（>0）。
 
@@ -170,7 +170,7 @@ let app = Router::new()
     .ns("/api", |ns| ns.post("/orders", create_order));
 ```
 
-> 限制：重复请求的 in-flight 保护是进程内的；跨进程共享缓存时可能竞态（需共享锁或按 key 路由）。仅缓存无 `Set-Cookie`/`Vary` 的 `2xx` 响应。
+> 限制：重复请求的 in-flight 保护是进程内的；跨进程共享缓存时可能竞态（需共享锁或按 key 路由）。仅缓存无 `Set-Cookie`/`Vary` 且 `Cache-Control` 不含 `no-store`/`private`/`no-cache` 指令的 `2xx` 响应。
 
 ## 安全检测（`security` feature）
 
@@ -487,7 +487,7 @@ let v = cache.get("k").await?;
 
 `get_or_load(key, ttl, loader)` 的 loader 返回 `Future<Output = Result<Option<Vec<u8>>, CacheError>>`。按 key 的进程内 singleflight（防击穿）让同 key 并发调用只跑一次 loader 并共享结果；`Ok(None)` 写入 `negative_ttl` 的负标记（防穿透）；正/负 TTL 加 ± jitter（防雪崩）；缓存错误降级到 loader（get 出错按 miss，set/delete 出错忽略）。取消 leader 会唤醒等待者并清理 in-flight 槽位；`Err` 不缓存并同时传播给 leader 与等待者。
 
-`invalidate(key)` 同时删除值与负标记（忽略 `NotFound`，其余错误向上传播），并推进 epoch，使并发中的加载结果不会写回陈旧数据。
+缓存写入与 `invalidate(key)` 按 key 串行化（分段异步锁）；`invalidate(key)` 删除值与负标记（忽略 `NotFound`，其余错误向上传播）并令 key 的 in-flight singleflight 退役，使等待者重试、失效后的新调用重新加载。竞态中的写入不会把陈旧数据写回，其他无关 key 也不受影响。
 
 保留的条目键空间为 `bee:protect:val:<key>` / `bee:protect:neg:<key>`（原生缓存的使用方、Session 与 latency 不受影响）。
 
@@ -508,7 +508,7 @@ let value = protected
 protected.invalidate("user:42").await?;
 ```
 
-> 限制：singleflight 为进程内；多实例部署请用 `RedisLock` 或粘性路由。invalidate 的 epoch 也是进程内的。
+> 限制：singleflight 与按 key 串行化状态均为进程内；多实例部署请用 `RedisLock` 或粘性路由。
 
 **搜索引擎（已实现，opt-in）：**
 ```rust

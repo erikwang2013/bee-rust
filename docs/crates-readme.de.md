@@ -17,7 +17,7 @@ Oder in die `Cargo.toml` eintragen：
 
 ```toml
 [dependencies]
-bee_rust = "1.8.0"
+bee_rust = "1.8.1"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -76,7 +76,7 @@ Ein vollständig lauffähiges Projekt liegt in [examples/hello](https://github.c
 Minimaler Kern (ohne ORM und Datenbanktreiber)：
 
 ```toml
-bee_rust = { version = "1.8.0", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.8.1", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## Sub-Crates
@@ -86,11 +86,11 @@ Das Framework besteht aus unabhängig nutzbaren Crates; `bee_rust` ist der eine 
 | Crate | Funktion | Beego-Entsprechung |
 |-------|--------------|-------------------|
 | `bee_rust` | Meta-Crate, einzelner Einstiegspunkt | — |
-| `bee_router` | Routing + Controller + `Context` + Filter + Controller-Mounting (`Router::context` / `ns.controller`) + Cookie-Optionen + Opt-in-GET/HEAD-Latenzbudget + idempotente Replay-Middleware (`Router::idempotency(IdempotencyConfig::new(cache))`: `Idempotency-Key`, gehashter, bereichsgebundener Cache-Schlüssel inkl. Host/Auth/Cookie/body, 2xx-Replay, 400/409/413, `cache_timeout`) | `server/web`, `context` |
+| `bee_router` | Routing + Controller + `Context` + Filter + Controller-Mounting (`Router::context` / `ns.controller`) + Cookie-Optionen + Opt-in-GET/HEAD-Latenzbudget + idempotente Replay-Middleware (`Router::idempotency(IdempotencyConfig::new(cache))`: `Idempotency-Key`, gehashter, bereichsgebundener Cache-Schlüssel inkl. Host/Auth/Cookie/Accept/Content-Type/body, 2xx-Replay (überspringt `Cache-Control` no-store/private/no-cache und entfernt `Age`), 400/409/413, `cache_timeout`) | `server/web`, `context` |
 | `bee_orm` | ORM + QuerySet + CRUD + Pooling + Pool-Status / Slow-Query-Messung + nicht-destruktive Migrationen + belongs_to/has_many-Beziehungen + schlüsselpflichtiges Sharding mit `#[bee(shard_key)]` / paralleler Synchronisierung + `CheckedConn` implementiert `Db` (Model/QuerySet-Operationen innerhalb von `begin()`-Transaktionen; Drop rollt zurück: SQLite synchron, PG/MySQL best-effort auf der Tokio-Runtime, MySQL mit Pool-Reset-Fallback); MySQL serialisiert Multi-Statement-Operationen unter einem Lock | `client/orm` |
 | `bee_config` | Konfiguration + Hot Reload | `client/config` |
 | `bee_logs` | Logging | `logs` |
-| `bee_cache` | Cache-Abstraktion + `ProtectedCache` Cache-Aside-`get_or_load` mit Singleflight pro Schlüssel, Negative-Caching (Standard 30s), TTL-Jitter (Standard ±10%), `invalidate`-Epoche, reservierten `bee:protect:`-Namespaces | `client/cache` |
+| `bee_cache` | Cache-Abstraktion + `ProtectedCache` Cache-Aside-`get_or_load` mit Singleflight pro Schlüssel, Negative-Caching (Standard 30s), TTL-Jitter (Standard ±10%), pro Schlüssel serialisiertem `invalidate` (beendet laufenden Singleflight, ersetzt die Epoche), reservierten `bee:protect:`-Namespaces | `client/cache` |
 | `bee_session` | Session-Verwaltung (Memory/Redis implementiert; Cookie/Database geplant) | `server/web/session` |
 | `bee_template` | Template-Rendering | — (erweitert) |
 | `bee_kv` | KV-/Cache-Abstraktion + echter Redis-Pool & Lock + status / konfigurierbarer Timeout / Watchdog / begrenzter Acquire / TLS·ACL / Sentinel·Cluster | `client/cache` (erweitert) |
@@ -102,7 +102,7 @@ Das Framework besteht aus unabhängig nutzbaren Crates; `bee_rust` ist der eine 
 Sie lassen sich auch einzeln einbinden — etwa nur ein Elasticsearch-Client：
 
 ```toml
-bee_search = { version = "1.8.0", features = ["elasticsearch"] }
+bee_search = { version = "1.8.1", features = ["elasticsearch"] }
 ```
 
 ## Unterstützte Datenbanken

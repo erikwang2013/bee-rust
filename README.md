@@ -218,7 +218,7 @@ MVC 控制器：`Controller` trait + `Context`，支持路由命名空间、REST
 - 会话访问：`ctx.session` / `ctx.session_mut()`；cookie 属性经 `ContextConfig::cookie_options`（`Secure` / `SameSite` / `Path`）配置
 - 控制器挂载：`Router::context(ContextConfig::new(cache, templates))` 后由 `ns.controller("/path", MyController)` 注册，自动运行 Session + Filter + `dispatch` 管线（详见 API 参考）
 - 延迟预算（opt-in）：`Router::latency(LatencyConfig::new(cache))` 为 GET/HEAD 设置默认 6ms 总预算（4ms handler + 2ms 缓存降级），公开响应可缓存并在超时后以 `X-Bee-Cache: stale` 降级；无缓存返回 504。写请求保持 30s；`LatencyStats` 提供 P50/P99。
-- 幂等重放（opt-in）：`Router::idempotency(IdempotencyConfig::new(cache))` 对非 GET/HEAD 请求要求 `Idempotency-Key`（1–128 位 ASCII 字母数字或 `-_.`，非法返回 400）；哈希后的键按 method / path / `Host` / `Authorization` / `Cookie` / body 限定作用域，已完成的 2xx 响应（≤ 1 MiB）以 `X-Bee-Idempotency: replayed` 重放，超大请求体返回 413，进程内重复请求返回 409 `in-progress`；缓存读写超时 2s。
+- 幂等重放（opt-in）：`Router::idempotency(IdempotencyConfig::new(cache))` 对非 GET/HEAD 请求要求 `Idempotency-Key`（1–128 位 ASCII 字母数字或 `-_.`，非法返回 400）；哈希后的键按 method / path / `Host` / `Authorization` / `Cookie` / `Accept` / `Content-Type` / body 限定作用域，已完成的 2xx 响应（≤ 1 MiB）以 `X-Bee-Idempotency: replayed` 重放并在重放时剥离 `Age`，`Cache-Control` 含 `no-store` / `private` / `no-cache` 的响应不缓存，超大请求体返回 413，进程内重复请求返回 409 `in-progress`；缓存读写超时 2s。
 
 ### 安全检测（`security` feature）
 
@@ -238,7 +238,7 @@ let security = SecurityFilter::new();  // 32 个检测器全开
 
 ### 存储引擎
 
-KV / Cache（Redis / Memcached）、搜索引擎（Elasticsearch / OpenSearch / ClickHouse）、图数据库（Neo4j / NebulaGraph / ArangoDB）、时序数据库（InfluxDB / IoTDB / QuestDB）统一 trait 抽象，驱动按 feature gate 编译；Redis 后端使用真实连接池（`deadpool-redis`），并提供分布式锁 `bee_kv::RedisLock`（`SET NX PX` 获取 + Lua 释放、`acquire` 有界等待、`try_lock_with_watchdog` 自动续期）。Redis 池提供 `status()` / `RedisPoolStatus`、可配置响应超时的 `RedisOptions`，`redis-tls` 支持 `rediss://` 与 URL 内的 ACL 凭据；`redis-sentinel` / `redis-cluster` 分别提供 Sentinel 与 Cluster 的 KV/缓存后端；连接池与 Memcache 辅助实现由 `bee_cache::shared` 统一提供。Sentinel 的首个 Sentinel URL 同时为 master 连接提供 ACL 凭据、数据库、协议与 TLS；池中连接仍只 PING 回收、不校验角色，故障转移后旧 master 若仍可连可能继续被使用。Cluster 命令不受响应超时约束。搜索引擎支持 ES/OS 滚动分页（`search_scroll` / `scroll_id`）；InfluxDB 支持 `.with_token()`，Neo4j / ArangoDB 支持 `.with_basic_auth()`。缓存侧新增 `bee_cache::ProtectedCache`：cache-aside `get_or_load(key, ttl, loader)` 带按键的进程内 singleflight（防击穿）、负缓存（`negative_ttl` 默认 30s，防穿透）、TTL 抖动（`ttl_jitter` 默认 ±10%，防雪崩）与带 epoch 校验的 `invalidate(key)`；保留 `bee:protect:val:` / `bee:protect:neg:` 命名空间；singleflight 仅在进程内生效，跨实例请使用 `RedisLock`。
+KV / Cache（Redis / Memcached）、搜索引擎（Elasticsearch / OpenSearch / ClickHouse）、图数据库（Neo4j / NebulaGraph / ArangoDB）、时序数据库（InfluxDB / IoTDB / QuestDB）统一 trait 抽象，驱动按 feature gate 编译；Redis 后端使用真实连接池（`deadpool-redis`），并提供分布式锁 `bee_kv::RedisLock`（`SET NX PX` 获取 + Lua 释放、`acquire` 有界等待、`try_lock_with_watchdog` 自动续期）。Redis 池提供 `status()` / `RedisPoolStatus`、可配置响应超时的 `RedisOptions`，`redis-tls` 支持 `rediss://` 与 URL 内的 ACL 凭据；`redis-sentinel` / `redis-cluster` 分别提供 Sentinel 与 Cluster 的 KV/缓存后端；连接池与 Memcache 辅助实现由 `bee_cache::shared` 统一提供。Sentinel 的首个 Sentinel URL 同时为 master 连接提供 ACL 凭据、数据库、协议与 TLS；池中连接仍只 PING 回收、不校验角色，故障转移后旧 master 若仍可连可能继续被使用。Cluster 命令不受响应超时约束。搜索引擎支持 ES/OS 滚动分页（`search_scroll` / `scroll_id`）；InfluxDB 支持 `.with_token()`，Neo4j / ArangoDB 支持 `.with_basic_auth()`。缓存侧新增 `bee_cache::ProtectedCache`：cache-aside `get_or_load(key, ttl, loader)` 带按键的进程内 singleflight（防击穿）、负缓存（`negative_ttl` 默认 30s，防穿透）、TTL 抖动（`ttl_jitter` 默认 ±10%，防雪崩）与 `invalidate(key)`：按 key 与缓存写入串行化，使在途 singleflight 退役，并让失效后的调用方重新加载最新数据，互不相关的 key 不受影响；保留 `bee:protect:val:` / `bee:protect:neg:` 命名空间；singleflight 仅在进程内生效，跨实例请使用 `RedisLock`。
 
 ### Session、日志、模板
 
@@ -291,7 +291,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.8.0", features = ["full"] }
+bee_rust = { version = "1.8.1", features = ["full"] }
 ```
 
 `full` 包含核心 crate 与安全过滤；存储后端按需用透传 feature 开启，例如
@@ -328,14 +328,14 @@ bee_rust = { version = "1.8.0", features = ["full"] }
 | Crate | 功能 | 对标 Beego |
 |-------|------|-----------|
 | `bee_rust` | 元 crate，统一入口 | — |
-| `bee_router` | 路由 + 控制器 + Context + 过滤器 + 幂等重放 | `server/web`, `context` |
+| `bee_router` | 路由 + 控制器 + Context + 过滤器 + 幂等重放（遵守 Cache-Control） | `server/web`, `context` |
 | `bee_orm` | ORM + QuerySet + 分片易用性 + 连接池观测 + 事务 CheckedConn | `client/orm` |
 | `bee_kv` | KV/Cache 统一抽象 + Redis 池/锁/TLS/HA | `client/cache`（扩展） |
 | `bee_search` | 搜索/分析引擎 | —（新增） |
 | `bee_graph` | 图数据库 | —（新增） |
 | `bee_tsdb` | 时序数据库 | —（新增） |
 | `bee_config` | 配置管理 + 热更新 | `client/config` |
-| `bee_cache` | 缓存抽象 + ProtectedCache（singleflight / 负缓存 / TTL 抖动） | `client/cache` |
+| `bee_cache` | 缓存抽象 + ProtectedCache（singleflight / 负缓存 / TTL 抖动 / 按 key 串行失效） | `client/cache` |
 | `bee_session` | Session 管理（Memory/Redis 已实现；Cookie/Database 规划中） | `server/web/session` |
 | `bee_logs` | 日志 | `logs` |
 | `bee_template` | 模板渲染 | —（增强） |
@@ -343,22 +343,22 @@ bee_rust = { version = "1.8.0", features = ["full"] }
 
 ### 测试覆盖
 
-全仓 530 个测试通过：
+全仓 539 个测试通过：
 
 | Crate | 测试数 |
 |-------|--------|
 | bee_config | 10 |
-| bee_cache | 40 |
+| bee_cache | 42 |
 | bee_template | 2 |
 | bee_logs | 3 |
 | bee_kv | 37 |
 | bee_search | 23 |
 | bee_graph | 21 |
 | bee_tsdb | 21 |
-| bee_orm | 225 |
+| bee_orm | 231 |
 | bee_orm_macro | 27 |
 | bee_session | 3 |
-| bee_router | 87 |
+| bee_router | 88 |
 | bee_cli | 31 |
 
 ## 欢迎支持

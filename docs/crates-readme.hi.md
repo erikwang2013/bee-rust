@@ -17,7 +17,7 @@ cargo add bee_rust
 
 ```toml
 [dependencies]
-bee_rust = "1.8.0"
+bee_rust = "1.8.1"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -76,7 +76,7 @@ curl http://localhost:8080/api/v1/health    # OK
 न्यूनतम कोर (ORM और डेटाबेस ड्राइवर के बिना)：
 
 ```toml
-bee_rust = { version = "1.8.0", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.8.1", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## सब-क्रेट
@@ -86,11 +86,11 @@ bee_rust = { version = "1.8.0", default-features = false, features = ["router", 
 | Crate | कार्य | Beego में समतुल्य |
 |-------|--------------|-------------------|
 | `bee_rust` | मेटा क्रेट, एकल प्रवेश बिंदु | — |
-| `bee_router` | राउटिंग + कंट्रोलर + `Context` + फ़िल्टर + कंट्रोलर माउंटिंग (`Router::context` / `ns.controller`) + कुकी विकल्प + opt-in GET/HEAD लेटेंसी बजट + इडेम्पोटेंट रीप्ले मिडलवेयर (`Router::idempotency(IdempotencyConfig::new(cache))`: `Idempotency-Key`, Host/Auth/Cookie/body सहित हैश्ड स्कोप्ड कैश कुंजी, 2xx रीप्ले, 400/409/413, `cache_timeout`) | `server/web`, `context` |
+| `bee_router` | राउटिंग + कंट्रोलर + `Context` + फ़िल्टर + कंट्रोलर माउंटिंग (`Router::context` / `ns.controller`) + कुकी विकल्प + opt-in GET/HEAD लेटेंसी बजट + इडेम्पोटेंट रीप्ले मिडलवेयर (`Router::idempotency(IdempotencyConfig::new(cache))`: `Idempotency-Key`, Host/Auth/Cookie/Accept/Content-Type/body सहित हैश्ड स्कोप्ड कैश कुंजी, 2xx रीप्ले (`Cache-Control` no-store/private/no-cache छोड़कर और `Age` हटाकर), 400/409/413, `cache_timeout`) | `server/web`, `context` |
 | `bee_orm` | ORM + QuerySet + CRUD + कनेक्शन पूलिंग + पूल स्थिति / धीमी-क्वेरी टाइमिंग + गैर-विनाशकारी माइग्रेशन + belongs_to/has_many संबंध + `#[bee(shard_key)]` के साथ key-required शार्डिंग / समानांतर sync + `CheckedConn` `Db` लागू करता है (`begin()` ट्रांज़ैक्शन के अंदर Model/QuerySet ऑपरेशन; drop पर रोलबैक: SQLite सिंक, PG/MySQL Tokio रनटाइम पर best-effort, MySQL पूल-रीसेट फ़ॉलबैक); MySQL बहु-स्टेटमेंट ऑपरेशन को एक लॉक के तहत क्रमबद्ध करता है | `client/orm` |
 | `bee_config` | कॉन्फ़िग + हॉट रीलोड | `client/config` |
 | `bee_logs` | लॉगिंग | `logs` |
-| `bee_cache` | कैश अमूर्तन + `ProtectedCache` cache-aside `get_or_load` (प्रति-कुंजी singleflight, नेगेटिव कैशिंग डिफ़ॉल्ट 30s, TTL जिटर डिफ़ॉल्ट ±10%, `invalidate` epoch, आरक्षित `bee:protect:` नेमस्पेस) | `client/cache` |
+| `bee_cache` | कैश अमूर्तन + `ProtectedCache` cache-aside `get_or_load` (प्रति-कुंजी singleflight, नेगेटिव कैशिंग डिफ़ॉल्ट 30s, TTL जिटर डिफ़ॉल्ट ±10%, प्रति-कुंजी क्रमबद्ध `invalidate` (epoch के बजाय चालू singleflight को सेवानिवृत्त करता है), आरक्षित `bee:protect:` नेमस्पेस) | `client/cache` |
 | `bee_session` | सेशन प्रबंधन (Memory/Redis लागू; Cookie/Database योजनाबद्ध) | `server/web/session` |
 | `bee_template` | टेम्पलेट रेंडरिंग | — (विस्तारित) |
 | `bee_kv` | KV/कैश अमूर्तन + वास्तविक Redis पूल और लॉक + status / कॉन्फ़िगर करने योग्य टाइमआउट / watchdog / सीमित-प्रतीक्षा acquire / TLS·ACL / Sentinel·Cluster | `client/cache` (विस्तारित) |
@@ -102,7 +102,7 @@ bee_rust = { version = "1.8.0", default-features = false, features = ["router", 
 इन्हें अलग-अलग भी निर्भरता बनाया जा सकता है — जैसे केवल Elasticsearch क्लाइंट：
 
 ```toml
-bee_search = { version = "1.8.0", features = ["elasticsearch"] }
+bee_search = { version = "1.8.1", features = ["elasticsearch"] }
 ```
 
 ## समर्थित डेटाबेस
