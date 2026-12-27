@@ -17,7 +17,7 @@ Oder in die `Cargo.toml` eintragen：
 
 ```toml
 [dependencies]
-bee_rust = "1.7.1"
+bee_rust = "1.8.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -58,12 +58,12 @@ Ein vollständig lauffähiges Projekt liegt in [examples/hello](https://github.c
 | Feature | Zieht herein | Beschreibung |
 |---------|-----------|-------|
 | `full` *(Standard)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | alles auf einmal |
-| `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Web-Kern: Routing + Controller + Filterkette |
-| `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + Pooling + Migrationen + Beziehungen |
+| `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Web-Kern: Routing + Controller + Filterkette + idempotentes Replay |
+| `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + Pooling + Transaktionen + Migrationen + Beziehungen |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | ein `bee_orm`-Backend über `bee_rust` durchreichen (nicht in `full`) |
 | `orm-chrono` / `orm-rust_decimal` | bee_orm type mapping | `chrono` / `rust_decimal`-Feldtypen über `bee_rust` durchreichen (nicht in `full`) |
 | `kv` | bee_kv | KV-Abstraktion |
-| `cache` | bee_cache, bee_config | Cache-Abstraktion |
+| `cache` | bee_cache, bee_config | Cache-Abstraktion + `ProtectedCache` (Singleflight, Negative-Cache, TTL-Jitter) |
 | `session` | bee_session, bee_cache | Sessions (Memory/Redis implementiert; Cookie/Database geplant) |
 | `config` | bee_config | INI + Hot Reload |
 | `logs` | bee_logs | Logging nach Stufen + tracing |
@@ -76,7 +76,7 @@ Ein vollständig lauffähiges Projekt liegt in [examples/hello](https://github.c
 Minimaler Kern (ohne ORM und Datenbanktreiber)：
 
 ```toml
-bee_rust = { version = "1.7.1", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.8.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## Sub-Crates
@@ -86,11 +86,11 @@ Das Framework besteht aus unabhängig nutzbaren Crates; `bee_rust` ist der eine 
 | Crate | Funktion | Beego-Entsprechung |
 |-------|--------------|-------------------|
 | `bee_rust` | Meta-Crate, einzelner Einstiegspunkt | — |
-| `bee_router` | Routing + Controller + `Context` + Filter + Opt-in-GET/HEAD-Latenzbudget | `server/web`, `context` |
-| `bee_orm` | ORM + QuerySet + CRUD + Pooling + Pool-Status / Slow-Query-Messung + nicht-destruktive Migrationen + belongs_to/has_many-Beziehungen + schlüsselpflichtiges Sharding mit `#[bee(shard_key)]` / paralleler Synchronisierung | `client/orm` |
+| `bee_router` | Routing + Controller + `Context` + Filter + Controller-Mounting (`Router::context` / `ns.controller`) + Cookie-Optionen + Opt-in-GET/HEAD-Latenzbudget + idempotente Replay-Middleware (`Router::idempotency(IdempotencyConfig::new(cache))`: `Idempotency-Key`, gehashter, bereichsgebundener Cache-Schlüssel inkl. Host/Auth/Cookie/body, 2xx-Replay, 400/409/413, `cache_timeout`) | `server/web`, `context` |
+| `bee_orm` | ORM + QuerySet + CRUD + Pooling + Pool-Status / Slow-Query-Messung + nicht-destruktive Migrationen + belongs_to/has_many-Beziehungen + schlüsselpflichtiges Sharding mit `#[bee(shard_key)]` / paralleler Synchronisierung + `CheckedConn` implementiert `Db` (Model/QuerySet-Operationen innerhalb von `begin()`-Transaktionen; Drop rollt zurück: SQLite synchron, PG/MySQL best-effort auf der Tokio-Runtime, MySQL mit Pool-Reset-Fallback); MySQL serialisiert Multi-Statement-Operationen unter einem Lock | `client/orm` |
 | `bee_config` | Konfiguration + Hot Reload | `client/config` |
 | `bee_logs` | Logging | `logs` |
-| `bee_cache` | Cache-Abstraktion | `client/cache` |
+| `bee_cache` | Cache-Abstraktion + `ProtectedCache` Cache-Aside-`get_or_load` mit Singleflight pro Schlüssel, Negative-Caching (Standard 30s), TTL-Jitter (Standard ±10%), `invalidate`-Epoche, reservierten `bee:protect:`-Namespaces | `client/cache` |
 | `bee_session` | Session-Verwaltung (Memory/Redis implementiert; Cookie/Database geplant) | `server/web/session` |
 | `bee_template` | Template-Rendering | — (erweitert) |
 | `bee_kv` | KV-/Cache-Abstraktion + echter Redis-Pool & Lock + status / konfigurierbarer Timeout / Watchdog / begrenzter Acquire / TLS·ACL / Sentinel·Cluster | `client/cache` (erweitert) |
@@ -102,7 +102,7 @@ Das Framework besteht aus unabhängig nutzbaren Crates; `bee_rust` ist der eine 
 Sie lassen sich auch einzeln einbinden — etwa nur ein Elasticsearch-Client：
 
 ```toml
-bee_search = { version = "1.7.1", features = ["elasticsearch"] }
+bee_search = { version = "1.8.0", features = ["elasticsearch"] }
 ```
 
 ## Unterstützte Datenbanken

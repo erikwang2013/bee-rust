@@ -145,6 +145,33 @@ Cache contract:
 - The deadline bounds the response, not server-side work: SQLite/Postgres/MySQL/Redis work is not cancelled. Long-poll, SSE, and download routes should use a Router **without** `latency`.
 - `LatencyStats::snapshot()` reports requests / timeouts / fallback hits plus P50/P99 bucket upper bounds and an exact `max_us`.
 
+### Idempotency / replay
+
+`Router::idempotency(IdempotencyConfig::new(cache))` is opt-in middleware for non-`GET`/`HEAD` requests that carry an `Idempotency-Key` header; requests without the header pass through. Keys are validated at the boundary: 1–128 ASCII alphanumerics or `-_.`; invalid keys return `400` without running the handler. The cache key is an opaque hash of method, path/query, `Host`, `Authorization`, `Cookie`, the idempotency key, and the request body.
+
+The request body is buffered for hashing up to `max_request_body` (default 2 MiB) and handed unchanged to the handler; oversized or unreadable bodies return `413` with `x-bee-idempotency: body-too-large` without running the handler. Completed `2xx` responses with an exact-size body ≤ `max_body` (default 1 MiB) are stored for `ttl` (default 24h); responses with `Set-Cookie` or `Vary` are not cached. Before storing, hop-by-hop headers, `Content-Length`, and `Date` are stripped; replay rebuilds the body and headers and adds `x-bee-idempotency: replayed`. A duplicate request for an in-flight key in the same process returns `409` with `x-bee-idempotency: in-progress`; an RAII guard releases the key on completion, panic, or drop. Cache get/set calls are bounded by `cache_timeout` (default 2s; a get timeout/error is a miss, a set timeout/error skips caching). The layer sits inside the router's 30s timeout, while `latency` remains outermost.
+
+Config builders: `.ttl(Duration)` (≥ 1s), `.max_body(usize)`, `.max_request_body(usize)`, `.cache_timeout(Duration)` (> 0).
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::{Cache, MemoryCache};
+use bee_router::{IdempotencyConfig, Router};
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let config = IdempotencyConfig::new(cache)
+    .ttl(Duration::from_secs(3600))
+    .max_body(512 * 1024)
+    .max_request_body(1024 * 1024)
+    .cache_timeout(Duration::from_millis(500));
+let app = Router::new()
+    .idempotency(config)
+    .ns("/api", |ns| ns.post("/orders", create_order));
+```
+
+> Limitation: the duplicate in-flight guard is per-process; cross-process duplicates sharing a cache can race (use a shared lock or route by key). Only `2xx` responses without `Set-Cookie`/`Vary` are cached.
+
 ## Security Detection (`security` feature)
 
 Attack detection powered by [security-rust](https://crates.io/crates/security-rust), covering XSS, SQL injection, command injection, SSRF, and 23 other attack types via 32 detectors:
@@ -233,7 +260,7 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
     }
     User::query().filter_eq("user_name", "bob")?.update(&pool, &[("user_name", "bobby".into())]).await?;
 
-    // Transactions — hold a connection from `get()`; sqlite's `CheckedConn` is synchronous
+    // Transactions — hold a connection from `get()`; `CheckedConn` implements `Db` (sqlite calls are synchronous)
     let conn = pool.get()?;
     conn.begin()?;
     conn.execute("INSERT INTO users (user_name, active) VALUES (?, ?)", &[Value::from("carol"), Value::from(true)])?;
@@ -242,6 +269,8 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
     Ok(())
 }
 ```
+
+> Transactions: `CheckedConn` now implements `bee_orm::Db`, so `Model` / `QuerySet` calls run on the checked-out transaction connection: `user.insert(&conn).await?`, `User::query().one(&conn).await?`, and `user.create(&conn).await?` all execute inside the transaction. Dropping a `CheckedConn` mid-transaction rolls back: SQLite runs a synchronous `ROLLBACK`; PostgreSQL and MySQL spawn a best-effort `ROLLBACK` on the current Tokio runtime (without a runtime, MySQL falls back to the pool's check-out reset); only transactions started with `begin()` are tracked. MySQL `CheckedConn` now uses an interior async mutex and serializes multi-statement operations; SQLite `CheckedConn` `Db` calls remain synchronous/blocking.
 
 > Two write forms: `insert()` returns affected rows (`u64`); `create()` inserts and reads the row back, returning the instance with the `auto` primary key / defaults filled in (`NotFound` when the row cannot be read back) — reach for `create()` whenever the primary key is needed (see the m2m example below).
 
@@ -451,6 +480,35 @@ let v = cache.get("k").await?;
 ```
 
 > `MemcacheCache` (feature `memcache`) has the same interface; TTL `Some(0)` goes through `DEL` on the Redis backend (`SET … EX 0` is rejected), and is treated as a delete on memcached too (there 0 means never expire); `incr` on a non-numeric value is a serialization error.
+
+### ProtectedCache / cache protections
+
+`bee_cache::ProtectedCache` wraps any `Cache` with cache-aside protection: `ProtectedCache::new(cache)`, `.negative_ttl(Duration)` defaults to 30s (> 0), and `.ttl_jitter(f64)` defaults to 0.10 (0.0–1.0).
+
+`get_or_load(key, ttl, loader)` takes a loader returning `Future<Output = Result<Option<Vec<u8>>, CacheError>>`. A per-key in-process singleflight (cache breakdown) runs one loader for concurrent callers of the same key; `Ok(None)` stores a negative marker for `negative_ttl` (cache penetration); positive and negative TTLs get ± jitter (cache avalanche); cache errors degrade to the loader (get errors are misses, set/delete errors are ignored). Cancelling the leader wakes waiters and clears the in-flight slot; `Err` is not cached and propagates to leader and waiters.
+
+`invalidate(key)` deletes the value and negative marker (ignoring `NotFound`, propagating other errors) and advances an epoch so racing loads do not store stale results.
+
+Reserved entry key namespaces: `bee:protect:val:<key>` / `bee:protect:neg:<key>` (raw cache users, sessions, and latency are unaffected).
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::{Cache, MemoryCache, ProtectedCache};
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let protected = ProtectedCache::new(cache)
+    .negative_ttl(Duration::from_secs(30))
+    .ttl_jitter(0.10);
+let value = protected
+    .get_or_load("user:42", Duration::from_secs(60), || async {
+        Ok(Some(b"alice".to_vec()))
+    })
+    .await?;
+protected.invalidate("user:42").await?;
+```
+
+> Limitation: singleflight is per-process; across instances use `RedisLock` or sticky routing. The invalidation epoch is also per-process.
 
 **Search Engine (implemented, opt-in):**
 ```rust

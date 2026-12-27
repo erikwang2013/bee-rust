@@ -4,6 +4,21 @@
 
 > バージョニング: プロジェクトが 1.x の間、マイナーリリースに API 破壊的変更が含まれる場合があります。`OrmError` を網羅的に match する場合は正確なバージョンを固定してください。1.3.0 と 1.6.0 を参照。
 
+## [1.8.0] — 2026-12-28
+
+### 追加
+- `bee_cache`: `ProtectedCache` は `Cache` をラップし、cache-aside の `get_or_load(key, ttl, loader)` を提供 — キーごとのプロセス内 singleflight が並行ロードを集約（cache breakdown 対策）、存在しない値は `negative_ttl`（デフォルト 30s）で負のマーカーとしてキャッシュ（penetration 対策）、保存 TTL は `ttl_jitter`（デフォルト ±10%）でジッターを付与（avalanche 対策）；`invalidate(key)` は両方のエントリを削除し、epoch チェックにより競合中のロードが古い値を保存しないようにします。エントリは予約済みキー名前空間 `bee:protect:val:` / `bee:protect:neg:` を使用；キャッシュバックエンドのエラーは loader へフォールバックします。
+- `bee_orm`: `CheckedConn` が SQLite・PostgreSQL・MySQL で `Db` を実装し、`Model` / `QuerySet` の操作（`create()` の読み戻しを含む）が `begin()` トランザクション内で同じチェックアウト済み接続上で実行されます。`CheckedConn` を drop した際も未コミットトランザクションはロールバックされます：SQLite は同期的、PostgreSQL・MySQL は現在の Tokio runtime 上で best-effort の `ROLLBACK` を起動（MySQL は runtime がない場合プールのチェックアウトリセットにフォールバック）。
+- `bee_router`: opt-in の冪等性/リプレイミドルウェア — `Router::idempotency(IdempotencyConfig::new(cache))` が非 GET/HEAD リクエストの `Idempotency-Key` を処理します。不透明なキャッシュキーはメソッド・path/query・Host・Authorization・Cookie・キー・リクエストボディを含み、完了した `2xx` レスポンスのうち `max_body`（デフォルト 1 MiB）以内のものは `ttl`（デフォルト 24h；`Set-Cookie` や `Vary` を含むレスポンスはキャッシュしない）で保存され、リトライ時に `X-Bee-Idempotency: replayed` を付けて再生されます。不正なキーは 400、過大なリクエストボディ（デフォルト 2 MiB）は 413、プロセス内の並行重複は 409 `in-progress` を返します；キャッシュ操作は `cache_timeout`（デフォルト 2s）で制限されます。
+
+### 変更
+- `bee_orm`: MySQL `CheckedConn` は接続を内部の非同期ミューテックスで保持し、複数ステートメントの insert 読み戻しとトランザクション制御を同じロック下で直列化；SQLite `CheckedConn` は `Db` を実装するため内部ミューテックスを使用；PostgreSQL の変換ヘルパーを `pool/postgres/convert.rs` に移動（API 変更なし）。
+
+### 制限
+- `ProtectedCache` の singleflight と冪等性ミドルウェアの in-flight 重複ガードはプロセスローカルです；複数インスタンスは `RedisLock` や sticky routing で調整しない限り同じ loader/リクエストを並行実行できます。`ProtectedCache::invalidate` はプロセス間のキャッシュバージョン順序を提供しません。
+- 冪等性は `2xx` レスポンスのみ保存し、`Set-Cookie` や `Vary` を含むレスポンスは保存しません；hop-by-hop ヘッダー、`Content-Length`、`Date` は除去して再生時に再構築します。`Idempotency-Key` ヘッダーのみを認識します。
+- SQLite `CheckedConn` の `Db` 呼び出しは同期的なままで async タスクをブロックする可能性があります；MySQL の drop ロールバックにはアクティブな Tokio runtime が必要です（ない場合はプールの次回チェックアウトリセットでロールバック）。
+
 ## [1.7.1] — 2026-12-28
 
 ### セキュリティ

@@ -193,6 +193,7 @@ MVC コントローラ：`Controller` trait + `Context`。ルートネームス�
 - リダイレクト / 中断：`ctx.redirect()` / `ctx.abort()`
 - セッションとパラメータ：`ctx.session` / `ctx.session_mut()`
 - レイテンシ予算（オプトイン）：`Router::latency(LatencyConfig::new(cache))` は GET/HEAD にデフォルト 6 ms の合計予算（ハンドラ 4 ms + キャッシュフォールバック予備 2 ms）を与えます。公開レスポンスはキャッシュされ、タイムアウト時には `X-Bee-Cache: stale` を付けて再送信されるか、リクエストは 504 を返します。書き込みは 30 s のタイムアウトを維持し、`LatencyStats` は P50/P99 を公開します。
+- 冪等リプレイ（オプトイン）：`Router::idempotency(IdempotencyConfig::new(cache))` は GET/HEAD 以外のリクエストに `Idempotency-Key` を要求します（1–128 文字の ASCII 英数字または `-_.`、不正なら 400）。ハッシュ化したキーはメソッド・パス・`Host`・`Authorization`・`Cookie`・ボディでスコープされ、完了した 2xx レスポンス（≤ 1 MiB）は `X-Bee-Idempotency: replayed` 付きでリプレイされ、大きすぎるリクエストボディは 413、実行中の重複リクエストは 409 `in-progress` を返します。キャッシュの読み書きは 2 秒でタイムアウトします。
 
 ### セキュリティ検知（`security` feature）
 
@@ -204,7 +205,7 @@ let security = SecurityFilter::new();  // 32 個の検出器をすべて有効�
 
 ### ORM（bee_orm）
 
-`#[derive(Model)]` 派生マクロ（`#[bee(table / column / pk / auto / ignore / auto_now_add / soft_delete / shard_key)]` 対応）+ QuerySet のチェーン式クエリと実行（`all` / `one` / `count` / `exists` / `update` / `delete` / `filter_in`、集計 `sum` / `avg` / `min` / `max`）+ 非破壊マイグレーション（`migrate::create_table` / `add_missing_columns` / `sync`）+ リレーション読み取り（`belongs_to` / has_many `children*` / many-to-many `m2m`）+ JSON カラム（`serde_json::Value`）+ 3 バックエンドのコネクションプール（トランザクション・タイムアウト対応）。SQLite、PostgreSQL、MySQL、TiDB をサポート。必須のシャードキーを使うデータベース/テーブルシャーディング（`ShardedPools` + `HashRouter` — `#[bee(shard_key)]` / `for_model` はインスタンスから直接ルーティングし、シャードキーは呼び出し元が指定する必要があります — auto/タイムスタンプフィールドは不可 — NULL はルーティングできません。すべてのクエリにシャードキーが必要で、クロスシャードのクエリやトランザクションはサポートしません）。MySQL 5.7–9.x と MariaDB 10.11+ をサポートし、`sync_all_parallel` はすべてのシャードを並行してマイグレーション、`all_shards()` / `pools()` は設定済みプールを運用向けに公開します。共通の `PoolStatus` / `pool_status()` とスロークエリ用 `TimedDb` ラッパーが全バックエンドをカバーし、シャーディングの失敗は専用の `OrmError::ShardError` に分類され、`OrmError` は `#[non_exhaustive]` です。
+`#[derive(Model)]` 派生マクロ（`#[bee(table / column / pk / auto / ignore / auto_now_add / soft_delete / shard_key)]` 対応）+ QuerySet のチェーン式クエリと実行（`all` / `one` / `count` / `exists` / `update` / `delete` / `filter_in`、集計 `sum` / `avg` / `min` / `max`）+ 非破壊マイグレーション（`migrate::create_table` / `add_missing_columns` / `sync`）+ リレーション読み取り（`belongs_to` / has_many `children*` / many-to-many `m2m`）+ JSON カラム（`serde_json::Value`）+ 3 バックエンドのコネクションプール（トランザクション・タイムアウト対応）。SQLite、PostgreSQL、MySQL、TiDB をサポート。必須のシャードキーを使うデータベース/テーブルシャーディング（`ShardedPools` + `HashRouter` — `#[bee(shard_key)]` / `for_model` はインスタンスから直接ルーティングし、シャードキーは呼び出し元が指定する必要があります — auto/タイムスタンプフィールドは不可 — NULL はルーティングできません。すべてのクエリにシャードキーが必要で、クロスシャードのクエリやトランザクションはサポートしません）。MySQL 5.7–9.x と MariaDB 10.11+ をサポートし、`sync_all_parallel` はすべてのシャードを並行してマイグレーション、`all_shards()` / `pools()` は設定済みプールを運用向けに公開します。共通の `PoolStatus` / `pool_status()` とスロークエリ用 `TimedDb` ラッパーが全バックエンドをカバーし、シャーディングの失敗は専用の `OrmError::ShardError` に分類され、`OrmError` は `#[non_exhaustive]` です。`CheckedConn` は `Db` を実装しており、`Model` / `QuerySet` の操作（`create()` の読み戻しを含む）を同じ接続上の `begin()` トランザクション内で実行できます。ドロップやエラー時はロールバックされます（SQLite は同期、PostgreSQL/MySQL は Tokio ランタイム上でベストエフォート、MySQL はランタイムがない場合プールのチェックアウト時リセットにフォールバック）。MySQL の複数文挿入・トランザクション操作は単一ロックで直列化されます。
 
 ### 設定管理（bee_config）
 
@@ -212,7 +213,7 @@ let security = SecurityFilter::new();  // 32 個の検出器をすべて有効�
 
 ### ストレージエンジン
 
-KV / Cache（Redis / Memcached）、検索エンジン（Elasticsearch / OpenSearch / ClickHouse）、グラフデータベース（Neo4j / NebulaGraph / ArangoDB）、時系列データベース（InfluxDB / IoTDB / QuestDB）を統一 trait で抽象化し、ドライバは feature gate の背後でコンパイルされます。Redis バックエンドは実際のコネクションプール（`deadpool-redis`）を使用し、`bee_kv::RedisLock` は分散ロック（`SET NX PX` 取得 + Lua 解放、`acquire` の有界待機、`try_lock_with_watchdog` による自動更新）を提供します。Redis プールは `status()` / `RedisPoolStatus` と、応答タイムアウトを設定できる `RedisOptions` を公開します。`redis-tls` は `rediss://` と URL 内の ACL 認証情報を有効化し、`redis-sentinel` / `redis-cluster` は Sentinel と Cluster の KV/キャッシュバックエンドを追加します。最初の Sentinel URL は master 接続の ACL 認証情報、データベース、プロトコル、TLS も提供します。プールされた接続は引き続きロール確認なしで PING によりリサイクルされるため、降格された旧 master が到達可能なままならサービスを続ける可能性があります。Cluster のコマンドは応答タイムアウトで制限されません。
+KV / Cache（Redis / Memcached）、検索エンジン（Elasticsearch / OpenSearch / ClickHouse）、グラフデータベース（Neo4j / NebulaGraph / ArangoDB）、時系列データベース（InfluxDB / IoTDB / QuestDB）を統一 trait で抽象化し、ドライバは feature gate の背後でコンパイルされます。Redis バックエンドは実際のコネクションプール（`deadpool-redis`）を使用し、`bee_kv::RedisLock` は分散ロック（`SET NX PX` 取得 + Lua 解放、`acquire` の有界待機、`try_lock_with_watchdog` による自動更新）を提供します。Redis プールは `status()` / `RedisPoolStatus` と、応答タイムアウトを設定できる `RedisOptions` を公開します。`redis-tls` は `rediss://` と URL 内の ACL 認証情報を有効化し、`redis-sentinel` / `redis-cluster` は Sentinel と Cluster の KV/キャッシュバックエンドを追加します。最初の Sentinel URL は master 接続の ACL 認証情報、データベース、プロトコル、TLS も提供します。プールされた接続は引き続きロール確認なしで PING によりリサイクルされるため、降格された旧 master が到達可能なままならサービスを続ける可能性があります。Cluster のコマンドは応答タイムアウトで制限されません。キャッシュ側には `bee_cache::ProtectedCache` があります：キャッシュアサイドの `get_or_load(key, ttl, loader)`（キーごとのプロセス内 singleflight で breakdown を防止）、ネガティブキャッシュ（`negative_ttl` デフォルト 30 秒、penetration 対策）、TTL ジッター（`ttl_jitter` デフォルト ±10%、avalanche 対策）、エポック検査付きの `invalidate(key)` を提供し、`bee:protect:val:` / `bee:protect:neg:` 名前空間を予約します。singleflight はプロセス内のみ有効なので、複数インスタンスでは `RedisLock` を使用してください。
 
 ### Session、ログ、テンプレート
 
@@ -265,7 +266,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.7.1", features = ["full"] }
+bee_rust = { version = "1.8.0", features = ["full"] }
 ```
 
 ## 技術詳細
@@ -299,14 +300,14 @@ bee_rust = { version = "1.7.1", features = ["full"] }
 | Crate | 機能 | Beego との対応 |
 |-------|------|-----------|
 | `bee_rust` | メタ crate、統合エントリポイント | — |
-| `bee_router` | ルーティング + コントローラ + Context + フィルタ | `server/web`, `context` |
-| `bee_orm` | ORM + QuerySet | `client/orm` |
+| `bee_router` | ルーティング + コントローラ + Context + フィルタ + 冪等リプレイ | `server/web`, `context` |
+| `bee_orm` | ORM + QuerySet + トランザクション CheckedConn | `client/orm` |
 | `bee_kv` | KV/Cache 統一抽象 | `client/cache`（拡張） |
 | `bee_search` | 検索/分析エンジン | —（新規） |
 | `bee_graph` | グラフデータベース | —（新規） |
 | `bee_tsdb` | 時系列データベース | —（新規） |
 | `bee_config` | 設定管理 + ホットリロード | `client/config` |
-| `bee_cache` | キャッシュ抽象 | `client/cache` |
+| `bee_cache` | キャッシュ抽象 + ProtectedCache（singleflight / ネガティブキャッシュ / ジッター） | `client/cache` |
 | `bee_session` | Session 管理 （Memory/Redis 実装済み、Cookie/Database 計画中） | `server/web/session` |
 | `bee_logs` | ログ | `logs` |
 | `bee_template` | テンプレートレンダリング | —（拡張） |
@@ -314,22 +315,22 @@ bee_rust = { version = "1.7.1", features = ["full"] }
 
 ### テストカバレッジ
 
-リポジトリ全体で 492 個のテストがパス：
+リポジトリ全体で 530 個のテストがパス：
 
 | Crate | テスト数 |
 |-------|--------|
 | bee_config | 10 |
-| bee_cache | 28 |
+| bee_cache | 40 |
 | bee_template | 2 |
 | bee_logs | 3 |
 | bee_kv | 37 |
 | bee_search | 23 |
 | bee_graph | 21 |
 | bee_tsdb | 21 |
-| bee_orm | 221 |
+| bee_orm | 225 |
 | bee_orm_macro | 27 |
 | bee_session | 3 |
-| bee_router | 65 |
+| bee_router | 87 |
 | bee_cli | 31 |
 
 ## サポート歓迎

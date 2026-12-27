@@ -193,6 +193,7 @@ MVC কন্ট্রোলার: `Controller` trait + `Context`, রাউট
 - রিডাইরেক্ট / বাধা: `ctx.redirect()` / `ctx.abort()`
 - সেশন ও প্যারামিটার: `ctx.session` / `ctx.session_mut()`
 - লেটেন্সি বাজেট (ঐচ্ছিক): `Router::latency(LatencyConfig::new(cache))` GET/HEAD-কে ডিফল্ট 6 ms মোট বাজেট দেয় (4 ms হ্যান্ডলার + 2 ms ক্যাশ-ফলব্যাক রিজার্ভ); পাবলিক রেসপন্স ক্যাশ করা হয় এবং টাইমআউটে `X-Bee-Cache: stale` সহ পুনরায় চালানো হয়, অন্যথায় অনুরোধটি 504 ফেরত দেয়। লেখার কাজ 30 s টাইমআউট বজায় রাখে; `LatencyStats` P50/P99 প্রকাশ করে।
+- ইডেম্পোটেন্ট রিপ্লে (ঐচ্ছিক): `Router::idempotency(IdempotencyConfig::new(cache))` নন-GET/HEAD অনুরোধে `Idempotency-Key` দাবি করে (১–১২৮টি ASCII অ্যালফানিউমেরিক বা `-_.`, নয়তো 400); হ্যাশ করা কী-এর পরিধি method, path, `Host`, `Authorization`, `Cookie` ও body দিয়ে নির্ধারিত হয়; সম্পূর্ণ 2xx রেসপন্স (≤ 1 MiB) `X-Bee-Idempotency: replayed` সহ পুনরায় চালানো হয়, অতিরিক্ত বড় অনুরোধ body-তে 413, এবং প্রক্রিয়ার ভেতরে চলমান ডুপ্লিকেটে 409 `in-progress`; ক্যাশ I/O-র টাইমআউট 2 s।
 
 ### নিরাপত্তা সনাক্তকরণ (`security` feature)
 
@@ -204,7 +205,7 @@ let security = SecurityFilter::new();  // ২৭টি ডিটেক্টর 
 
 ### ORM (bee_orm)
 
-`#[derive(Model)]` ডেরাইভ ম্যাক্রো (`#[bee(table / column / pk / auto / ignore / auto_now_add / soft_delete / shard_key)]` সহ) + QuerySet চেইনড কোয়েরি ও এক্সিকিউশন (`all` / `one` / `count` / `exists` / `update` / `delete` / `filter_in`, অ্যাগ্রিগেট `sum` / `avg` / `min` / `max`) + অবিনাশী মাইগ্রেশন (`migrate::create_table` / `add_missing_columns` / `sync`) + রিলেশন পড়া (`belongs_to` / has_many `children*` / many-to-many `m2m`) + JSON কলাম (`serde_json::Value`) + তিন বেকএন্ডের কানেকশন পুল (ট্রানজ্যাকশন ও টাইমআউটসহ), SQLite, PostgreSQL, MySQL, TiDB সমর্থন করে; key-required ডেটাবেস/টেবিল শার্ডিং (`ShardedPools` + `HashRouter` — `#[bee(shard_key)]` / `for_model` সরাসরি একটি ইনস্ট্যান্স থেকে রাউট করে; শার্ড কী অবশ্যই কলার সরবরাহ করবে — কখনও auto/টাইমস্ট্যাম্প ফিল্ড নয় — এবং NULL রাউটযোগ্য নয়; প্রতিটি কোয়েরিতে শার্ড কী থাকতে হবে, ক্রস-শার্ড কোয়েরি বা ট্রানজেকশন সমর্থিত নয়)। MySQL 5.7–9.x এবং MariaDB 10.11+ সমর্থিত; `sync_all_parallel` সব শার্ড সমান্তরালে মাইগ্রেট করে, এবং `all_shards()` / `pools()` অপারেশনের জন্য কনফিগার করা পুল উন্মুক্ত করে। একটি সাধারণ `PoolStatus` / `pool_status()` এবং ধীর কোয়েরির `TimedDb` র্যাপার সব বেকএন্ডে প্রযোজ্য; শার্ডিং ব্যর্থতার জন্য আলাদা `OrmError::ShardError` আছে, এবং `OrmError` হলো `#[non_exhaustive]`।
+`#[derive(Model)]` ডেরাইভ ম্যাক্রো (`#[bee(table / column / pk / auto / ignore / auto_now_add / soft_delete / shard_key)]` সহ) + QuerySet চেইনড কোয়েরি ও এক্সিকিউশন (`all` / `one` / `count` / `exists` / `update` / `delete` / `filter_in`, অ্যাগ্রিগেট `sum` / `avg` / `min` / `max`) + অবিনাশী মাইগ্রেশন (`migrate::create_table` / `add_missing_columns` / `sync`) + রিলেশন পড়া (`belongs_to` / has_many `children*` / many-to-many `m2m`) + JSON কলাম (`serde_json::Value`) + তিন বেকএন্ডের কানেকশন পুল (ট্রানজ্যাকশন ও টাইমআউটসহ), SQLite, PostgreSQL, MySQL, TiDB সমর্থন করে; key-required ডেটাবেস/টেবিল শার্ডিং (`ShardedPools` + `HashRouter` — `#[bee(shard_key)]` / `for_model` সরাসরি একটি ইনস্ট্যান্স থেকে রাউট করে; শার্ড কী অবশ্যই কলার সরবরাহ করবে — কখনও auto/টাইমস্ট্যাম্প ফিল্ড নয় — এবং NULL রাউটযোগ্য নয়; প্রতিটি কোয়েরিতে শার্ড কী থাকতে হবে, ক্রস-শার্ড কোয়েরি বা ট্রানজেকশন সমর্থিত নয়)। MySQL 5.7–9.x এবং MariaDB 10.11+ সমর্থিত; `sync_all_parallel` সব শার্ড সমান্তরালে মাইগ্রেট করে, এবং `all_shards()` / `pools()` অপারেশনের জন্য কনফিগার করা পুল উন্মুক্ত করে। একটি সাধারণ `PoolStatus` / `pool_status()` এবং ধীর কোয়েরির `TimedDb` র্যাপার সব বেকএন্ডে প্রযোজ্য; শার্ডিং ব্যর্থতার জন্য আলাদা `OrmError::ShardError` আছে, এবং `OrmError` হলো `#[non_exhaustive]`। `CheckedConn` `Db` বাস্তবায়ন করে, তাই `Model` / `QuerySet` কাজগুলো (`create()`-এর রিড-ব্যাকসহ) একই কানেকশনে `begin()` ট্রানজ্যাকশনের ভেতরে চলে; ড্রপ বা ত্রুটিতে রোলব্যাক হয় (SQLite-এ সিঙ্ক্রোনাস, PostgreSQL/MySQL-এ Tokio রানটাইমে best-effort, রানটাইম না থাকলে MySQL পুল চেকআউট রিসেটে ফিরে যায়), এবং MySQL-এর বহু-স্টেটমেন্ট insert/ট্রানজ্যাকশন কাজ একক লকের অধীনে সিরিয়াল হয়।
 
 ### কনফিগ ম্যানেজমেন্ট (bee_config)
 
@@ -212,7 +213,7 @@ let security = SecurityFilter::new();  // ২৭টি ডিটেক্টর 
 
 ### স্টোরেজ ইঞ্জিন
 
-KV / Cache (Redis / Memcached), সার্চ ইঞ্জিন (Elasticsearch / OpenSearch / ClickHouse), গ্রাফ ডেটাবেস (Neo4j / NebulaGraph / ArangoDB), টাইম-সিরিজ ডেটাবেস (InfluxDB / IoTDB / QuestDB) — সব একীভূত trait অ্যাবস্ট্রাকশন, ড্রাইভার feature gate অনুযায়ী কম্পাইল হয়। Redis ব্যাকএন্ড প্রকৃত কানেকশন পুল (`deadpool-redis`) ব্যবহার করে, এবং `bee_kv::RedisLock` ডিস্ট্রিবিউটেড লক দেয় (`SET NX PX` অ্যাকোয়ার + Lua রিলিজ, সীমিত `acquire` অপেক্ষা, এবং `try_lock_with_watchdog` স্বয়ংক্রিয় নবীকরণ)। Redis পুল `status()` / `RedisPoolStatus` এবং কনফিগারযোগ্য রেসপন্স টাইমআউটসহ `RedisOptions` উন্মুক্ত করে; `redis-tls` `rediss://` এবং URL-এ ACL ক্রেডেনশিয়াল সক্রিয় করে; `redis-sentinel` / `redis-cluster` Sentinel ও Cluster KV/ক্যাশে ব্যাকএন্ড যোগ করে। প্রথম Sentinel URL master সংযোগের ACL ক্রেডেনশিয়াল, ডেটাবেস, প্রোটোকল ও TLS-ও সরবরাহ করে; পুল করা কানেকশন এখনও ভূমিকা যাচাই ছাড়াই PING-এ রিসাইকেল হয়, তাই পুরোনো পদাবনত master অ্যাক্সেসযোগ্য থাকলে সেবা দিতে পারে। Cluster কমান্ড রেসপন্স টাইমআউট দ্বারা সীমিত নয়।
+KV / Cache (Redis / Memcached), সার্চ ইঞ্জিন (Elasticsearch / OpenSearch / ClickHouse), গ্রাফ ডেটাবেস (Neo4j / NebulaGraph / ArangoDB), টাইম-সিরিজ ডেটাবেস (InfluxDB / IoTDB / QuestDB) — সব একীভূত trait অ্যাবস্ট্রাকশন, ড্রাইভার feature gate অনুযায়ী কম্পাইল হয়। Redis ব্যাকএন্ড প্রকৃত কানেকশন পুল (`deadpool-redis`) ব্যবহার করে, এবং `bee_kv::RedisLock` ডিস্ট্রিবিউটেড লক দেয় (`SET NX PX` অ্যাকোয়ার + Lua রিলিজ, সীমিত `acquire` অপেক্ষা, এবং `try_lock_with_watchdog` স্বয়ংক্রিয় নবীকরণ)। Redis পুল `status()` / `RedisPoolStatus` এবং কনফিগারযোগ্য রেসপন্স টাইমআউটসহ `RedisOptions` উন্মুক্ত করে; `redis-tls` `rediss://` এবং URL-এ ACL ক্রেডেনশিয়াল সক্রিয় করে; `redis-sentinel` / `redis-cluster` Sentinel ও Cluster KV/ক্যাশে ব্যাকএন্ড যোগ করে। প্রথম Sentinel URL master সংযোগের ACL ক্রেডেনশিয়াল, ডেটাবেস, প্রোটোকল ও TLS-ও সরবরাহ করে; পুল করা কানেকশন এখনও ভূমিকা যাচাই ছাড়াই PING-এ রিসাইকেল হয়, তাই পুরোনো পদাবনত master অ্যাক্সেসযোগ্য থাকলে সেবা দিতে পারে। Cluster কমান্ড রেসপন্স টাইমআউট দ্বারা সীমিত নয়। `bee_cache::ProtectedCache` ক্যাশে cache-aside `get_or_load(key, ttl, loader)` যোগ করে — প্রতি-কী প্রক্রিয়া-স্থানীয় singleflight (breakdown প্রতিরোধ), নেগেটিভ ক্যাশিং (`negative_ttl`, ডিফল্ট 30 s, penetration প্রতিরোধ), TTL জিটার (`ttl_jitter`, ডিফল্ট ±10%, avalanche প্রতিরোধ) এবং epoch যাচাইসহ `invalidate(key)`; এটি `bee:protect:val:` / `bee:protect:neg:` নেমস্পেস সংরক্ষিত রাখে। singleflight শুধু প্রক্রিয়ার ভেতরে — একাধিক ইনস্ট্যান্সে `RedisLock` ব্যবহার করুন।
 
 ### Session, লগ, টেমপ্লেট
 
@@ -265,7 +266,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.7.1", features = ["full"] }
+bee_rust = { version = "1.8.0", features = ["full"] }
 ```
 
 ## প্রযুক্তিগত নোট
@@ -299,14 +300,14 @@ bee_rust = { version = "1.7.1", features = ["full"] }
 | Crate | কাজ | Beego-র সমতুল্য |
 |-------|------|-----------|
 | `bee_rust` | মেটা crate, একীভূত প্রবেশপথ | — |
-| `bee_router` | রাউটিং + কন্ট্রোলার + Context + ফিল্টার | `server/web`, `context` |
-| `bee_orm` | ORM + QuerySet | `client/orm` |
+| `bee_router` | রাউটিং + কন্ট্রোলার + Context + ফিল্টার + ইডেম্পোটেন্ট রিপ্লে | `server/web`, `context` |
+| `bee_orm` | ORM + QuerySet + ট্রানজ্যাকশনাল CheckedConn | `client/orm` |
 | `bee_kv` | KV/Cache একীভূত অ্যাবস্ট্রাকশন | `client/cache` (সম্প্রসারিত) |
 | `bee_search` | সার্চ/অ্যানালিটিক্স ইঞ্জিন | — (নতুন) |
 | `bee_graph` | গ্রাফ ডেটাবেস | — (নতুন) |
 | `bee_tsdb` | টাইম-সিরিজ ডেটাবেস | — (নতুন) |
 | `bee_config` | কনফিগ ম্যানেজমেন্ট + হট-রিলোড | `client/config` |
-| `bee_cache` | ক্যাশ অ্যাবস্ট্রাকশন | `client/cache` |
+| `bee_cache` | ক্যাশ অ্যাবস্ট্রাকশন + ProtectedCache (singleflight / নেগেটিভ ক্যাশ / জিটার) | `client/cache` |
 | `bee_session` | Session ম্যানেজমেন্ট (Memory/Redis বাস্তবায়িত; Cookie/Database পরিকল্পনাধীন) | `server/web/session` |
 | `bee_logs` | লগিং | `logs` |
 | `bee_template` | টেমপ্লেট রেন্ডারিং | — (উন্নত) |
@@ -314,23 +315,23 @@ bee_rust = { version = "1.7.1", features = ["full"] }
 
 ### টেস্ট কভারেজ
 
-পুরো রিপোজিটরির ৪৭৫টি টেস্ট পাস:
+পুরো রিপোজিটরির ৫৩০টি টেস্ট পাস:
 
 | Crate | টেস্ট সংখ্যা |
 |-------|--------|
-| bee_config | ৮ |
-| bee_cache | ২৭ |
+| bee_config | ১০ |
+| bee_cache | ৪০ |
 | bee_template | ২ |
 | bee_logs | ৩ |
-| bee_kv | ৪৬ |
-| bee_search | ২১ |
-| bee_graph | ১৯ |
-| bee_tsdb | ১৯ |
-| bee_orm | ২১১ |
-| bee_orm_macro | ২৬ |
-| bee_session | ২ |
-| bee_router | ৬১ |
-| bee_cli | ৩০ |
+| bee_kv | ৩৭ |
+| bee_search | ২৩ |
+| bee_graph | ২১ |
+| bee_tsdb | ২১ |
+| bee_orm | ২২৫ |
+| bee_orm_macro | ২৭ |
+| bee_session | ৩ |
+| bee_router | ৮৭ |
+| bee_cli | ৩১ |
 
 ## সমর্থন স্বাগত
 

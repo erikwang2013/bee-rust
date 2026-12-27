@@ -11,6 +11,7 @@ use bee_session::Session;
 use bee_template::TemplateEngine;
 
 use crate::context::CookieOptions;
+use crate::idempotency::{IdempotencyConfig, middleware as idempotency_middleware};
 use crate::latency::{LatencyConfig, middleware as latency_middleware};
 use crate::{Context, Controller, Filter};
 
@@ -74,12 +75,13 @@ impl ContextConfig {
 pub struct Router<S = ()> {
     routes: Vec<(String, MethodRouter<S>)>,
     latency: Option<LatencyConfig>,
+    idempotency: Option<IdempotencyConfig>,
     context: Option<Arc<ContextConfig>>,
 }
 
 impl<S> Router<S> {
     pub fn new() -> Self {
-        Self { routes: Vec::new(), latency: None, context: None }
+        Self { routes: Vec::new(), latency: None, idempotency: None, context: None }
     }
 
     /// Enable [`RouteGroup::controller`] routes: supplies the session cache,
@@ -120,12 +122,29 @@ impl<S> Router<S> {
         self
     }
 
+    /// Enable opt-in idempotency/replay for non-`GET`/`HEAD` requests that
+    /// carry an `Idempotency-Key` header.
+    ///
+    /// Keyed requests have their body buffered (up to
+    /// [`IdempotencyConfig::max_request_body`]) so it can be part of the cache
+    /// key; it runs inside the router's 30 s timeout. Completed eligible `2xx`
+    /// responses are stored in [`IdempotencyConfig`]'s cache and replayed on
+    /// retry; concurrent duplicates in this process get `409`, invalid keys
+    /// get `400`, and oversized bodies get `413`. See [`crate::idempotency`]
+    /// for the full semantics and limits.
+    pub fn idempotency(mut self, config: IdempotencyConfig) -> Self {
+        self.idempotency = Some(config);
+        self
+    }
+
     /// Build the router without supplying state. Handlers using
     /// [`axum::extract::State`] require [`Router::with_state`] instead.
     ///
     /// Every route gets a 2 MiB body limit and a 30 s request timeout.
     /// With [`Router::latency`], `GET`/`HEAD` additionally get the configured
-    /// deadline and stale-cache fallback.
+    /// deadline and stale-cache fallback. With [`Router::idempotency`],
+    /// idempotency runs inside the 30 s timeout so cache I/O, body buffering,
+    /// and the handler share that budget; replays skip the handler.
     pub fn build(self) -> AxumRouter<S>
     where
         S: Clone + Send + Sync + 'static,
@@ -134,6 +153,12 @@ impl<S> Router<S> {
         for (path, method_router) in self.routes {
             router = router.route(&path, method_router);
         }
+        // Applied before the base stack so cache I/O, request/response body
+        // buffering, and the handler are all bounded by the 30s timeout.
+        let router = match self.idempotency {
+            Some(config) => router.layer(from_fn_with_state(config, idempotency_middleware)),
+            None => router,
+        };
         let router = router.layer(
             // One stack per `Router::layer` call: the error handling must be
             // inside it so the composed service's error is `Infallible`.

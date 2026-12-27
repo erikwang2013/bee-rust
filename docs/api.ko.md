@@ -141,6 +141,33 @@ async fn feed() -> impl IntoResponse {
 - 데드라인은 응답을 제한할 뿐 서버 측 작업을 제한하지 않습니다: SQLite/Postgres/MySQL/Redis 작업은 취소되지 않습니다. 롱폴링, SSE, 다운로드 라우트는 `latency`가 **없는** Router를 사용해야 합니다.
 - `LatencyStats::snapshot()`은 요청 / 타임아웃 / 폴백 히트와 P50/P99 버킷 상한 및 정확한 `max_us`를 보고합니다.
 
+### 멱등성 / 재생
+
+`Router::idempotency(IdempotencyConfig::new(cache))`는 `Idempotency-Key` 헤더가 있는 비`GET`/`HEAD` 요청을 위한 opt-in 미들웨어입니다. 헤더가 없는 요청은 그대로 통과합니다. 키는 경계에서 검증되며 1~128자의 ASCII 영숫자 또는 `-_.`만 허용; 잘못된 키는 핸들러를 실행하지 않고 `400`을 반환합니다. 캐시 키는 메서드, 경로/쿼리, `Host`, `Authorization`, `Cookie`, 멱등 키, 요청 본문의 불투명 해시입니다.
+
+요청 본문은 해시 계산을 위해 `max_request_body`(기본 2 MiB)까지 버퍼링된 뒤 변경 없이 핸들러에 전달됩니다. 초과하거나 읽을 수 없는 본문은 핸들러를 실행하지 않고 `413`과 `x-bee-idempotency: body-too-large`를 반환합니다. 완료된 `2xx` 응답 중 정확한 본문 크기가 `max_body`(기본 1 MiB) 이하인 것은 `ttl`(기본 24h) 동안 저장됩니다. `Set-Cookie` 또는 `Vary`가 있는 응답은 캐시하지 않습니다. 저장 전에 hop-by-hop 헤더, `Content-Length`, `Date`를 제거하고, 재생은 본문과 헤더를 재구성하며 `x-bee-idempotency: replayed`를 추가합니다. 같은 프로세스에서 이미 진행 중인 키에 대한 중복 요청은 `409`와 `x-bee-idempotency: in-progress`를 반환합니다. RAII 가드가 완료·panic·drop 시 키를 해제합니다. 캐시 get/set은 `cache_timeout`(기본 2s)으로 제한됩니다(get 타임아웃/오류는 miss, set 타임아웃/오류는 캐시 생략). 이 레이어는 라우터의 30s 타임아웃 안에 있으며 `latency`는 여전히 최외곽입니다.
+
+구성 빌더: `.ttl(Duration)`(≥1s), `.max_body(usize)`, `.max_request_body(usize)`, `.cache_timeout(Duration)`(>0).
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::{Cache, MemoryCache};
+use bee_router::{IdempotencyConfig, Router};
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let config = IdempotencyConfig::new(cache)
+    .ttl(Duration::from_secs(3600))
+    .max_body(512 * 1024)
+    .max_request_body(1024 * 1024)
+    .cache_timeout(Duration::from_millis(500));
+let app = Router::new()
+    .idempotency(config)
+    .ns("/api", |ns| ns.post("/orders", create_order));
+```
+
+> 제한: 중복 in-flight 가드는 프로세스 단위입니다. 캐시를 공유하는 프로세스 간 중복은 경쟁할 수 있으니 공유 잠금이나 키 기반 라우팅을 사용하세요. 캐시되는 것은 `Set-Cookie`/`Vary`가 없는 `2xx` 응답뿐입니다.
+
 ## 보안 감지 (`security` feature)
 
 [security-rust](https://crates.io/crates/security-rust) 기반의 공격 감지 필터로, XSS, SQL 인젝션, 명령어 인젝션, SSRF 등 32가지 공격 유형을 다룹니다:
@@ -229,7 +256,7 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
     }
     User::query().filter_eq("user_name", "bob")?.update(&pool, &[("user_name", "bobby".into())]).await?;
 
-    // 트랜잭션 — `get()`으로 커넥션을 보유; sqlite의 `CheckedConn`은 동기
+    // 트랜잭션 — `get()`으로 커넥션을 보유; `CheckedConn`은 `Db`를 구현(sqlite 호출은 동기)
     let conn = pool.get()?;
     conn.begin()?;
     conn.execute("INSERT INTO users (user_name, active) VALUES (?, ?)", &[Value::from("carol"), Value::from(true)])?;
@@ -238,6 +265,8 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
     Ok(())
 }
 ```
+
+> 트랜잭션: `CheckedConn`이 이제 `bee_orm::Db`를 구현하므로 `Model` / `QuerySet` 호출이 꺼낸 트랜잭션 커넥션 위에서 실행됩니다: `user.insert(&conn).await?`, `User::query().one(&conn).await?`, `user.create(&conn).await?` 모두 트랜잭션 안에서 실행됩니다. 트랜잭션 도중 `CheckedConn`을 drop하면 롤백됩니다: SQLite는 동기 `ROLLBACK`을 실행하고, PostgreSQL/MySQL은 현재 Tokio 런타임에서 best-effort `ROLLBACK`을 spawn합니다(런타임이 없으면 MySQL은 풀 check-out 리셋으로 폴백); `begin()`으로 시작한 트랜잭션만 추적됩니다. MySQL `CheckedConn`은 이제 내부 비동기 뮤텍스를 사용하며 다중 문장 작업을 직렬화합니다; SQLite `CheckedConn`의 `Db` 호출은 여전히 동기/블로킹입니다.
 
 > 쓰기 두 형태: `insert()`는 영향받은 행 수(`u64`)를, `create()`는 삽입 후 행을 되읽어 `auto` 기본 키·기본값이 채워진 인스턴스를 반환합니다(되읽기 실패 시 `NotFound`)——키가 필요하면 `create()`(아래 m2m 예시).
 
@@ -447,6 +476,35 @@ let v = cache.get("k").await?;
 ```
 
 > `MemcacheCache`(feature `memcache`)는 같은 인터페이스; TTL `Some(0)`은 Redis 백엔드에서 `DEL`로 처리되고(`SET … EX 0`은 거부됨), memcached에서도 삭제로 취급됩니다(거기서 0은 만료 없음을 뜻합니다); 비숫자 값에 대한 `incr`은 직렬화 오류입니다.
+
+### ProtectedCache / 캐시 삼중 방어
+
+`bee_cache::ProtectedCache`는 모든 `Cache`를 cache-aside 보호로 감쌉니다: `ProtectedCache::new(cache)`, `.negative_ttl(Duration)` 기본 30s(>0), `.ttl_jitter(f64)` 기본 0.10(0.0~1.0).
+
+`get_or_load(key, ttl, loader)`의 loader는 `Future<Output = Result<Option<Vec<u8>>, CacheError>>`를 반환합니다. 키별 프로세스 내 singleflight(breakdown 방어)로 같은 키의 동시 호출자는 하나의 loader 실행을 공유합니다; `Ok(None)`은 `negative_ttl` 동안 네거티브 마커를 저장(penetration 방어); 양수·음수 TTL에 ± jitter 적용(avalanche 방어); 캐시 오류는 loader로 저하됩니다(get 오류는 miss, set/delete 오류는 무시). 리더 취소는 대기자를 깨우고 in-flight 슬롯을 비웁니다; `Err`는 캐시되지 않으며 리더와 대기자 모두에게 전파됩니다.
+
+`invalidate(key)`는 값과 네거티브 마커를 삭제하고(`NotFound`는 무시, 다른 오류는 전파) epoch를 증가시켜 경쟁 중인 로드가 오래된 결과를 저장하지 않게 합니다.
+
+예약된 키 네임스페이스: `bee:protect:val:<key>` / `bee:protect:neg:<key>`(원시 캐시 사용자, Session, latency는 영향 없음).
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::{Cache, MemoryCache, ProtectedCache};
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let protected = ProtectedCache::new(cache)
+    .negative_ttl(Duration::from_secs(30))
+    .ttl_jitter(0.10);
+let value = protected
+    .get_or_load("user:42", Duration::from_secs(60), || async {
+        Ok(Some(b"alice".to_vec()))
+    })
+    .await?;
+protected.invalidate("user:42").await?;
+```
+
+> 제한: singleflight는 프로세스 단위입니다. 인스턴스 간에는 `RedisLock` 또는 스티키 라우팅을 사용하세요. invalidate epoch도 프로세스 단위입니다.
 
 **검색 엔진 (구현 완료, opt-in):**
 ```rust

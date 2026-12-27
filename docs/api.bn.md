@@ -141,6 +141,33 @@ async fn feed() -> impl IntoResponse {
 - deadline রেসপন্সকে সীমিত করে, সার্ভার-সাইড কাজকে নয়: SQLite/Postgres/MySQL/Redis কাজ বাতিল হয় না। long-poll, SSE ও ডাউনলোড রুটে **`latency` ছাড়া** Router ব্যবহার করা উচিত।
 - `LatencyStats::snapshot()` অনুরোধ / টাইমআউট / fallback হিট এবং P50/P99 বাকেটের ঊর্ধ্বসীমা ও সঠিক `max_us` রিপোর্ট করে।
 
+### Idempotency / রিপ্লে
+
+`Router::idempotency(IdempotencyConfig::new(cache))` হলো `Idempotency-Key` হেডারসহ নন-`GET`/`HEAD` অনুরোধের জন্য opt-in মিডলওয়্যার; হেডার ছাড়া অনুরোধ সরাসরি চলে যায়। কী সীমান্তে যাচাই হয়: 1–128 ASCII অক্ষর/সংখ্যা বা `-_.`; অবৈধ কী হ্যান্ডলার চালু না করেই `400` দেয়। ক্যাশ কী হলো method, path/query, `Host`, `Authorization`, `Cookie`, idempotency key ও request body-এর অস্পষ্ট হ্যাশ।
+
+হ্যাশের জন্য request body `max_request_body` (ডিফল্ট 2 MiB) পর্যন্ত বাফার করে হ্যান্ডলারকে অপরিবর্তিত দেওয়া হয়; বড় বা অপাঠ্য body হ্যান্ডলার না চালিয়েই `413` ও `x-bee-idempotency: body-too-large` দেয়। সম্পন্ন `2xx` রেসপন্স যার সঠিক body আকার ≤ `max_body` (ডিফল্ট 1 MiB), তা `ttl` (ডিফল্ট 24h) ধরে সংরক্ষিত হয়; `Set-Cookie` বা `Vary` থাকা রেসপন্স ক্যাশ হয় না। সংরক্ষণের আগে hop-by-hop হেডার, `Content-Length`, `Date` বাদ দেওয়া হয়; রিপ্লে body ও হেডার পুনর্গঠন করে `x-bee-idempotency: replayed` যোগ করে। একই প্রসেসে চলমান কী-এর ডুপ্লিকেট অনুরোধ `409` ও `x-bee-idempotency: in-progress` দেয়; RAII গার্ড সম্পন্ন/panic/drop-এ কী মুক্ত করে। ক্যাশ get/set `cache_timeout` (ডিফল্ট 2s; get টাইমআউট/ত্রুটি = miss, set টাইমআউট/ত্রুটি = ক্যাশ বাদ) দিয়ে সীমিত। স্তরটি রাউটারের 30s টাইমআউটের ভিতরে থাকে, `latency` সবচেয়ে বাইরে থাকে।
+
+কনফিগ বিল্ডার: `.ttl(Duration)` (≥ 1s), `.max_body(usize)`, `.max_request_body(usize)`, `.cache_timeout(Duration)` (> 0).
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::{Cache, MemoryCache};
+use bee_router::{IdempotencyConfig, Router};
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let config = IdempotencyConfig::new(cache)
+    .ttl(Duration::from_secs(3600))
+    .max_body(512 * 1024)
+    .max_request_body(1024 * 1024)
+    .cache_timeout(Duration::from_millis(500));
+let app = Router::new()
+    .idempotency(config)
+    .ns("/api", |ns| ns.post("/orders", create_order));
+```
+
+> সীমাবদ্ধতা: ডুপ্লিকেট in-flight গার্ড প্রসেসভিত্তিক; ক্যাশ শেয়ার করা প্রসেসগুলোর মধ্যে ডুপ্লিকেট রেস করতে পারে (শেয়ার্ড লক বা কী অনুযায়ী রাউটিং ব্যবহার করুন)। শুধু `Set-Cookie`/`Vary` ছাড়া `2xx` রেসপন্সই ক্যাশ হয়।
+
 ## নিরাপত্তা সনাক্তকরণ (`security` feature)
 
 [security-rust](https://crates.io/crates/security-rust)-ভিত্তিক আক্রমণ শনাক্তকরণ ফিল্টার, XSS, SQL ইনজেকশন, কমান্ড ইনজেকশন, SSRF সহ ২৭ ধরনের আক্রমণ কভার করে:
@@ -229,7 +256,7 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
     }
     User::query().filter_eq("user_name", "bob")?.update(&pool, &[("user_name", "bobby".into())]).await?;
 
-    // ট্রানজ্যাকশন — `get()` থেকে কানেকশন ধরে রাখুন; sqlite-এর `CheckedConn` সিঙ্ক্রোনাস
+    // ট্রানজ্যাকশন — `get()` থেকে কানেকশন ধরে রাখুন; `CheckedConn` এখন `Db` বাস্তবায়ন করে (sqlite কল সিঙ্ক্রোনাস)
     let conn = pool.get()?;
     conn.begin()?;
     conn.execute("INSERT INTO users (user_name, active) VALUES (?, ?)", &[Value::from("carol"), Value::from(true)])?;
@@ -238,6 +265,8 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
     Ok(())
 }
 ```
+
+> ট্রানজ্যাকশন: `CheckedConn` এখন `bee_orm::Db` বাস্তবায়ন করে, তাই `Model` / `QuerySet` কল নেওয়া ট্রানজ্যাকশন কানেকশনে চলে: `user.insert(&conn).await?`, `User::query().one(&conn).await?`, `user.create(&conn).await?` সবই ট্রানজ্যাকশনের ভিতরে চলে। ট্রানজ্যাকশনের মাঝে `CheckedConn` drop হলে rollback হয়: SQLite সিঙ্ক্রোনাস `ROLLBACK` চালায়; PostgreSQL/MySQL বর্তমান Tokio runtime-এ best-effort `ROLLBACK` spawn করে (runtime না থাকলে MySQL পুল check-out reset-এ ফিরে যায়); শুধু `begin()` দিয়ে শুরু করা ট্রানজ্যাকশনই ট্র্যাক হয়। MySQL-এর `CheckedConn` এখন অভ্যন্তরীণ async mutex ব্যবহার করে এবং একাধিক স্টেটমেন্টের কাজ ক্রমানুসারে চালায়; SQLite `CheckedConn`-এর `Db` কল সিঙ্ক্রোনাস/ব্লকিংই থাকে।
 
 > লেখার দুই রূপ: `insert()` প্রভাবিত সারি (`u64`) ফেরত দেয়; `create()` ইনসার্ট করে সারি আবার পড়ে `auto` প্রাইমারি কী / ডিফল্ট ভরা ইনস্ট্যান্স ফেরত দেয় (আবার পড়তে না পারলে `NotFound`) — কী দরকার হলে সরাসরি `create()` (নিচের m2m উদাহরণ)।
 
@@ -447,6 +476,35 @@ let v = cache.get("k").await?;
 ```
 
 > `MemcacheCache` (feature `memcache`)-এর একই ইন্টারফেস; TTL `Some(0)` Redis ব্যাকএন্ডে `DEL` দিয়ে যায় (`SET … EX 0` প্রত্যাখ্যাত হয়), memcached-এও মুছে ফেলা হিসেবে ধরা হয় (সেখানে 0 মানে কখনো মেয়াদ শেষ হয় না); অ-সংখ্যাসূচক মানে `incr` সিরিয়ালাইজেশন ত্রুটি।
+
+### ProtectedCache / ক্যাশের তিন সুরক্ষা
+
+`bee_cache::ProtectedCache` যেকোনো `Cache`-কে cache-aside সুরক্ষায় মুড়ে দেয়: `ProtectedCache::new(cache)`, `.negative_ttl(Duration)` ডিফল্ট 30s (> 0), `.ttl_jitter(f64)` ডিফল্ট 0.10 (0.0–1.0)।
+
+`get_or_load(key, ttl, loader)`-এর loader `Future<Output = Result<Option<Vec<u8>>, CacheError>>` ফেরত দেয়। কী-ভিত্তিক প্রসেস-অভ্যন্তরীণ singleflight (breakdown প্রতিরোধ) একই কী-এর একসঙ্গে আসা কলকারীদের জন্য একবারই loader চালায়; `Ok(None)` `negative_ttl`-এর জন্য নেগেটিভ মার্কার রাখে (penetration প্রতিরোধ); ধনাত্মক ও ঋণাত্মক TTL-এ ± jitter যোগ হয় (avalanche প্রতিরোধ); ক্যাশ ত্রুটি loader-এ নেমে আসে (get ত্রুটি = miss, set/delete ত্রুটি উপেক্ষিত)। লিডার বাতিল হলে অপেক্ষমাণরা জাগে ও in-flight স্লট খালি হয়; `Err` ক্যাশ হয় না এবং লিডার ও অপেক্ষমাণ উভয়ের কাছে পৌঁছায়।
+
+`invalidate(key)` মান ও নেগেটিভ মার্কার দুটোই মুছে দেয় (`NotFound` উপেক্ষা করে, অন্য ত্রুটি প্রেরণ করে) এবং epoch বাড়ায় যাতে প্রতিযোগী লোড পুরনো ফল সংরক্ষণ না করে।
+
+সংরক্ষিত কী নেমস্পেস: `bee:protect:val:<key>` / `bee:protect:neg:<key>` (কাঁচা ক্যাশ ব্যবহারকারী, Session ও latency অপ্রভাবিত)।
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::{Cache, MemoryCache, ProtectedCache};
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let protected = ProtectedCache::new(cache)
+    .negative_ttl(Duration::from_secs(30))
+    .ttl_jitter(0.10);
+let value = protected
+    .get_or_load("user:42", Duration::from_secs(60), || async {
+        Ok(Some(b"alice".to_vec()))
+    })
+    .await?;
+protected.invalidate("user:42").await?;
+```
+
+> সীমাবদ্ধতা: singleflight প্রসেসভিত্তিক; একাধিক ইনস্ট্যান্সে `RedisLock` বা sticky রাউটিং ব্যবহার করুন। invalidate epoch-ও প্রসেসভিত্তিক।
 
 **সার্চ ইঞ্জিন (বাস্তবায়িত, opt-in):**
 ```rust

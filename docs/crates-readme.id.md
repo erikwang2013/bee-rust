@@ -17,7 +17,7 @@ Atau tuliskan di `Cargo.toml`：
 
 ```toml
 [dependencies]
-bee_rust = "1.7.1"
+bee_rust = "1.8.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -58,12 +58,12 @@ Proyek yang benar-benar bisa dijalankan ada di [examples/hello](https://github.c
 | Feature | Yang disertakan | Keterangan |
 |---------|-----------|-------|
 | `full` *(bawaan)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | semuanya sekaligus |
-| `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Inti Web: routing + controller + rantai filter |
-| `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + pooling + migrasi + relasi |
+| `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Inti Web: routing + controller + rantai filter + replay idempoten |
+| `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + pooling + transaksi + migrasi + relasi |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | meneruskan backend `bee_orm` melalui `bee_rust` (tidak termasuk `full`) |
 | `orm-chrono` / `orm-rust_decimal` | bee_orm type mapping | meneruskan tipe field `chrono` / `rust_decimal` melalui `bee_rust` (tidak termasuk `full`) |
 | `kv` | bee_kv | Abstraksi KV |
-| `cache` | bee_cache, bee_config | Abstraksi cache |
+| `cache` | bee_cache, bee_config | Abstraksi cache + `ProtectedCache` (singleflight, negative cache, jitter TTL) |
 | `session` | bee_session, bee_cache | sesi (Memory/Redis diimplementasikan; Cookie/Database direncanakan) |
 | `config` | bee_config | INI + hot reload |
 | `logs` | bee_logs | logging bertingkat + tracing |
@@ -76,7 +76,7 @@ Proyek yang benar-benar bisa dijalankan ada di [examples/hello](https://github.c
 Inti minimal (tanpa ORM dan driver basis data)：
 
 ```toml
-bee_rust = { version = "1.7.1", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.8.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## Sub-crate
@@ -86,11 +86,11 @@ Framework ini terdiri dari crate yang bisa dipakai secara mandiri; `bee_rust` ad
 | Crate | Fungsi | Padanan di Beego |
 |-------|--------------|-------------------|
 | `bee_rust` | meta crate, pintu masuk tunggal | — |
-| `bee_router` | routing + controller + `Context` + filter + anggaran latensi GET/HEAD opt-in | `server/web`, `context` |
-| `bee_orm` | ORM + QuerySet + CRUD + connection pooling + status pool / pengukuran kueri lambat + migrasi non-destruktif + relasi belongs_to/has_many + sharding wajib kunci dengan `#[bee(shard_key)]` / sinkronisasi paralel | `client/orm` |
+| `bee_router` | routing + controller + `Context` + filter + pemasangan controller (`Router::context` / `ns.controller`) + opsi cookie + anggaran latensi GET/HEAD opt-in + middleware replay idempoten (`Router::idempotency(IdempotencyConfig::new(cache))`: `Idempotency-Key`, kunci cache ter-hash berlingkup termasuk Host/Auth/Cookie/body, replay 2xx, 400/409/413, `cache_timeout`) | `server/web`, `context` |
+| `bee_orm` | ORM + QuerySet + CRUD + connection pooling + status pool / pengukuran kueri lambat + migrasi non-destruktif + relasi belongs_to/has_many + sharding wajib kunci dengan `#[bee(shard_key)]` / sinkronisasi paralel + `CheckedConn` mengimplementasikan `Db` (operasi Model/QuerySet di dalam transaksi `begin()`; drop melakukan rollback: SQLite sinkron, PG/MySQL best-effort di runtime Tokio, fallback reset pool MySQL); MySQL menyerialkan operasi multi-pernyataan di bawah satu lock | `client/orm` |
 | `bee_config` | konfigurasi + hot reload | `client/config` |
 | `bee_logs` | logging | `logs` |
-| `bee_cache` | abstraksi cache | `client/cache` |
+| `bee_cache` | abstraksi cache + `ProtectedCache` cache-aside `get_or_load` dengan singleflight per kunci, negative caching (default 30s), jitter TTL (default ±10%), epoch `invalidate`, namespace `bee:protect:` yang dicadangkan | `client/cache` |
 | `bee_session` | manajemen sesi (Memory/Redis diimplementasikan; Cookie/Database direncanakan) | `server/web/session` |
 | `bee_template` | render template | — (diperluas) |
 | `bee_kv` | abstraksi KV/cache + pool Redis nyata & lock + status / timeout yang dapat dikonfigurasi / watchdog / acquire dengan penantian terbatas / TLS·ACL / Sentinel·Cluster | `client/cache` (diperluas) |
@@ -102,7 +102,7 @@ Framework ini terdiri dari crate yang bisa dipakai secara mandiri; `bee_rust` ad
 Mereka juga bisa dijadikan dependensi terpisah — misalnya hanya klien Elasticsearch：
 
 ```toml
-bee_search = { version = "1.7.1", features = ["elasticsearch"] }
+bee_search = { version = "1.8.0", features = ["elasticsearch"] }
 ```
 
 ## Basis data yang didukung

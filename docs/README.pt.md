@@ -193,6 +193,7 @@ Controladores MVC: o trait `Controller` + `Context`, com suporte a namespaces de
 - Redirecionamento / interrupção: `ctx.redirect()` / `ctx.abort()`
 - Sessão e parâmetros: `ctx.session` / `ctx.session_mut()`
 - Orçamento de latência (opcional): `Router::latency(LatencyConfig::new(cache))` concede a GET/HEAD um orçamento total padrão de 6 ms (4 ms de handler + 2 ms de reserva de fallback de cache); respostas públicas são armazenadas em cache e reproduzidas no timeout com `X-Bee-Cache: stale`, ou a requisição retorna 504. Escritas mantêm o timeout de 30 s; `LatencyStats` expõe P50/P99.
+- Repetição idempotente (opcional): `Router::idempotency(IdempotencyConfig::new(cache))` exige `Idempotency-Key` em requisições que não sejam GET/HEAD (1–128 caracteres alfanuméricos ASCII ou `-_.`, senão 400); a chave hasheada é delimitada por método, caminho, `Host`, `Authorization`, `Cookie` e corpo; respostas 2xx concluídas (≤ 1 MiB) são reproduzidas com `X-Bee-Idempotency: replayed`, corpos de requisição grandes demais retornam 413 e uma duplicata em andamento retorna 409 `in-progress`; a E/S de cache tem timeout de 2 s.
 
 ### Detecção de segurança (feature `security`)
 
@@ -204,7 +205,7 @@ let security = SecurityFilter::new();  // todos os 32 detectores ativados
 
 ### ORM (bee_orm)
 
-Macro derivada `#[derive(Model)]` (com `#[bee(table / column / pk / auto / ignore / auto_now_add / soft_delete / shard_key)]`) + consultas encadeadas e execução com QuerySet (`all` / `one` / `count` / `exists` / `update` / `delete` / `filter_in`, agregados `sum` / `avg` / `min` / `max`) + migrações não destrutivas (`migrate::create_table` / `add_missing_columns` / `sync`) + leituras de relações (`belongs_to` / has_many `children*` / many-to-many `m2m`) + colunas JSON (`serde_json::Value`) + pools de conexões para os três backends (com transações e timeouts), com suporte a SQLite, PostgreSQL, MySQL e TiDB; sharding de banco/tabela com chave obrigatória (`ShardedPools` + `HashRouter` — `#[bee(shard_key)]` / `for_model` roteiam diretamente a partir de uma instância; a chave de shard deve ser fornecida pelo chamador — nunca um campo auto/carimbo de tempo — e NULL não é roteável; toda consulta deve levar uma chave de shard, e consultas e transações entre shards não são suportadas). Há suporte a MySQL 5.7–9.x e MariaDB 10.11+; `sync_all_parallel` migra todos os shards em paralelo, e `all_shards()` / `pools()` expõem os pools configurados para operações. Um `PoolStatus` / `pool_status()` compartilhado e o wrapper `TimedDb` de consultas lentas cobrem todos os backends; falhas de sharding têm seu próprio `OrmError::ShardError`, e `OrmError` é `#[non_exhaustive]`.
+Macro derivada `#[derive(Model)]` (com `#[bee(table / column / pk / auto / ignore / auto_now_add / soft_delete / shard_key)]`) + consultas encadeadas e execução com QuerySet (`all` / `one` / `count` / `exists` / `update` / `delete` / `filter_in`, agregados `sum` / `avg` / `min` / `max`) + migrações não destrutivas (`migrate::create_table` / `add_missing_columns` / `sync`) + leituras de relações (`belongs_to` / has_many `children*` / many-to-many `m2m`) + colunas JSON (`serde_json::Value`) + pools de conexões para os três backends (com transações e timeouts), com suporte a SQLite, PostgreSQL, MySQL e TiDB; sharding de banco/tabela com chave obrigatória (`ShardedPools` + `HashRouter` — `#[bee(shard_key)]` / `for_model` roteiam diretamente a partir de uma instância; a chave de shard deve ser fornecida pelo chamador — nunca um campo auto/carimbo de tempo — e NULL não é roteável; toda consulta deve levar uma chave de shard, e consultas e transações entre shards não são suportadas). Há suporte a MySQL 5.7–9.x e MariaDB 10.11+; `sync_all_parallel` migra todos os shards em paralelo, e `all_shards()` / `pools()` expõem os pools configurados para operações. Um `PoolStatus` / `pool_status()` compartilhado e o wrapper `TimedDb` de consultas lentas cobrem todos os backends; falhas de sharding têm seu próprio `OrmError::ShardError`, e `OrmError` é `#[non_exhaustive]`. `CheckedConn` implementa `Db`, então operações de `Model` / `QuerySet` (incluindo a releitura de `create()`) rodam dentro de uma transação `begin()` na mesma conexão; ao descartar ou em caso de erro há rollback (SQLite de forma síncrona, PostgreSQL/MySQL best-effort no runtime Tokio, com o MySQL caindo para o reset na retirada do pool quando não há runtime), e operações de inserção/transação multi-instrução do MySQL são serializadas sob um único lock.
 
 ### Gerenciamento de configuração (bee_config)
 
@@ -212,7 +213,7 @@ Macro derivada `#[derive(Config)]`, com suporte a carregamento de INI e hot relo
 
 ### Mecanismos de armazenamento
 
-KV / Cache (Redis / Memcached), mecanismo de busca (Elasticsearch / OpenSearch / ClickHouse), banco de dados de grafos (Neo4j / NebulaGraph / ArangoDB) e banco de dados de séries temporais (InfluxDB / IoTDB / QuestDB) — todos com abstrações unificadas via trait, drivers compilados sob feature gate. Os backends Redis usam um pool de conexões real (`deadpool-redis`), e `bee_kv::RedisLock` fornece um lock distribuído (aquisição `SET NX PX` + liberação em Lua, espera limitada em `acquire` e renovação automática com `try_lock_with_watchdog`). Os pools Redis expõem `status()` / `RedisPoolStatus` e `RedisOptions` com tempo limite de resposta configurável; `redis-tls` habilita `rediss://` e credenciais ACL na URL; `redis-sentinel` / `redis-cluster` adicionam backends KV/cache Sentinel e Cluster. A primeira URL do Sentinel também fornece as credenciais ACL, o banco de dados, o protocolo e TLS da conexão com o master; as conexões do pool continuam sendo recicladas por PING sem verificação de papel, então um antigo master rebaixado que permaneça acessível pode continuar atendendo. Os comandos de Cluster não são limitados pelo tempo limite de resposta.
+KV / Cache (Redis / Memcached), mecanismo de busca (Elasticsearch / OpenSearch / ClickHouse), banco de dados de grafos (Neo4j / NebulaGraph / ArangoDB) e banco de dados de séries temporais (InfluxDB / IoTDB / QuestDB) — todos com abstrações unificadas via trait, drivers compilados sob feature gate. Os backends Redis usam um pool de conexões real (`deadpool-redis`), e `bee_kv::RedisLock` fornece um lock distribuído (aquisição `SET NX PX` + liberação em Lua, espera limitada em `acquire` e renovação automática com `try_lock_with_watchdog`). Os pools Redis expõem `status()` / `RedisPoolStatus` e `RedisOptions` com tempo limite de resposta configurável; `redis-tls` habilita `rediss://` e credenciais ACL na URL; `redis-sentinel` / `redis-cluster` adicionam backends KV/cache Sentinel e Cluster. A primeira URL do Sentinel também fornece as credenciais ACL, o banco de dados, o protocolo e TLS da conexão com o master; as conexões do pool continuam sendo recicladas por PING sem verificação de papel, então um antigo master rebaixado que permaneça acessível pode continuar atendendo. Os comandos de Cluster não são limitados pelo tempo limite de resposta. `bee_cache::ProtectedCache` adiciona ao cache `get_or_load(key, ttl, loader)` no estilo cache-aside com singleflight por chave dentro do processo (contra breakdown), cache negativo (`negative_ttl`, padrão 30 s, contra penetration), jitter de TTL (`ttl_jitter`, padrão ±10%, contra avalanche) e `invalidate(key)` com verificação de epoch; reserva os namespaces `bee:protect:val:` / `bee:protect:neg:`. O singleflight é local ao processo: use `RedisLock` entre instâncias.
 
 ### Session, logs e templates
 
@@ -265,7 +266,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.7.1", features = ["full"] }
+bee_rust = { version = "1.8.0", features = ["full"] }
 ```
 
 ## Notas técnicas
@@ -299,14 +300,14 @@ bee_rust = { version = "1.7.1", features = ["full"] }
 | Crate | Função | Equivalente no Beego |
 |-------|------|-----------|
 | `bee_rust` | Meta crate, ponto de entrada unificado | — |
-| `bee_router` | Roteamento + controladores + Context + filtros | `server/web`, `context` |
-| `bee_orm` | ORM + QuerySet | `client/orm` |
+| `bee_router` | Roteamento + controladores + Context + filtros + repetição idempotente | `server/web`, `context` |
+| `bee_orm` | ORM + QuerySet + CheckedConn transacional | `client/orm` |
 | `bee_kv` | Abstração unificada KV/Cache | `client/cache` (estendido) |
 | `bee_search` | Mecanismo de busca/análise | — (novo) |
 | `bee_graph` | Banco de dados de grafos | — (novo) |
 | `bee_tsdb` | Banco de dados de séries temporais | — (novo) |
 | `bee_config` | Gerenciamento de configuração + hot reload | `client/config` |
-| `bee_cache` | Abstração de cache | `client/cache` |
+| `bee_cache` | Abstração de cache + ProtectedCache (singleflight / cache negativo / jitter) | `client/cache` |
 | `bee_session` | Gerenciamento de Session (Memory/Redis implementado; Cookie/Database planejado) | `server/web/session` |
 | `bee_logs` | Logs | `logs` |
 | `bee_template` | Renderização de templates | — (aprimorado) |
@@ -314,22 +315,22 @@ bee_rust = { version = "1.7.1", features = ["full"] }
 
 ### Cobertura de testes
 
-Os 492 testes de todo o repositório passam:
+Os 530 testes de todo o repositório passam:
 
 | Crate | Número de testes |
 |-------|--------|
 | bee_config | 10 |
-| bee_cache | 28 |
+| bee_cache | 40 |
 | bee_template | 2 |
 | bee_logs | 3 |
 | bee_kv | 37 |
 | bee_search | 23 |
 | bee_graph | 21 |
 | bee_tsdb | 21 |
-| bee_orm | 221 |
+| bee_orm | 225 |
 | bee_orm_macro | 27 |
 | bee_session | 3 |
-| bee_router | 65 |
+| bee_router | 87 |
 | bee_cli | 31 |
 
 ## Apoie o projeto

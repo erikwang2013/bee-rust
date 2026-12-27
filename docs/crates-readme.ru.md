@@ -17,7 +17,7 @@ cargo add bee_rust
 
 ```toml
 [dependencies]
-bee_rust = "1.7.1"
+bee_rust = "1.8.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -58,12 +58,12 @@ curl http://localhost:8080/api/v1/health    # OK
 | Feature | Что подключает | Описание |
 |---------|-----------|-------|
 | `full` *(по умолчанию)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | всё сразу |
-| `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Ядро Web: маршрутизация + контроллеры + цепочка фильтров |
-| `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + пул + миграции + связи |
+| `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Ядро Web: маршрутизация + контроллеры + цепочка фильтров + идемпотентный replay |
+| `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + пул + транзакции + миграции + связи |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | проброс бэкенда `bee_orm` через `bee_rust` (не в `full`) |
 | `orm-chrono` / `orm-rust_decimal` | bee_orm type mapping | проброс типов полей `chrono` / `rust_decimal` через `bee_rust` (не в `full`) |
 | `kv` | bee_kv | Абстракция KV |
-| `cache` | bee_cache, bee_config | Абстракция кэша |
+| `cache` | bee_cache, bee_config | Абстракция кэша + `ProtectedCache` (singleflight, негативный кэш, джиттер TTL) |
 | `session` | bee_session, bee_cache | Сессии (Memory/Redis реализовано; Cookie/Database в планах) |
 | `config` | bee_config | INI + горячая перезагрузка |
 | `logs` | bee_logs | Уровневое логирование + tracing |
@@ -76,7 +76,7 @@ curl http://localhost:8080/api/v1/health    # OK
 Минимальное ядро (без ORM и драйверов БД)：
 
 ```toml
-bee_rust = { version = "1.7.1", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.8.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## Подкрейты
@@ -86,11 +86,11 @@ bee_rust = { version = "1.7.1", default-features = false, features = ["router", 
 | Crate | Назначение | Аналог в Beego |
 |-------|--------------|-------------------|
 | `bee_rust` | мета-крейт, единая точка входа | — |
-| `bee_router` | маршрутизация + контроллеры + `Context` + фильтры + опциональный бюджет задержки GET/HEAD | `server/web`, `context` |
-| `bee_orm` | ORM + QuerySet + CRUD + пул соединений + состояние пула / измерение медленных запросов + неразрушающие миграции + связи belongs_to/has_many + шардирование с обязательным ключом с `#[bee(shard_key)]` / параллельная синхронизация | `client/orm` |
+| `bee_router` | маршрутизация + контроллеры + `Context` + фильтры + монтирование контроллеров (`Router::context` / `ns.controller`) + опции cookie + опциональный бюджет задержки GET/HEAD + middleware идемпотентного replay (`Router::idempotency(IdempotencyConfig::new(cache))`: `Idempotency-Key`, хешированный ограниченный cache-ключ с учётом Host/Auth/Cookie/body, replay 2xx, 400/409/413, `cache_timeout`) | `server/web`, `context` |
+| `bee_orm` | ORM + QuerySet + CRUD + пул соединений + состояние пула / измерение медленных запросов + неразрушающие миграции + связи belongs_to/has_many + шардирование с обязательным ключом с `#[bee(shard_key)]` / параллельная синхронизация + `CheckedConn` реализует `Db` (операции Model/QuerySet внутри транзакций `begin()`; drop откатывает: SQLite синхронно, PG/MySQL best-effort в рантайме Tokio, фолбэк через сброс пула MySQL); MySQL сериализует многооператорные операции под одной блокировкой | `client/orm` |
 | `bee_config` | конфигурация + горячая перезагрузка | `client/config` |
 | `bee_logs` | логирование | `logs` |
-| `bee_cache` | абстракция кэша | `client/cache` |
+| `bee_cache` | абстракция кэша + `ProtectedCache` cache-aside `get_or_load` с singleflight по ключу, негативное кэширование (по умолчанию 30s), джиттер TTL (по умолчанию ±10%), эпоха `invalidate`, зарезервированные пространства имён `bee:protect:` | `client/cache` |
 | `bee_session` | управление сессиями (Memory/Redis реализовано; Cookie/Database в планах) | `server/web/session` |
 | `bee_template` | рендеринг шаблонов | — (расширено) |
 | `bee_kv` | абстракция KV/кэша + реальный пул Redis и блокировка + status / настраиваемый таймаут / watchdog / acquire с ограниченным ожиданием / TLS·ACL / Sentinel·Cluster | `client/cache` (расширено) |
@@ -102,7 +102,7 @@ bee_rust = { version = "1.7.1", default-features = false, features = ["router", 
 Их можно подключать и по отдельности — например, только клиент Elasticsearch：
 
 ```toml
-bee_search = { version = "1.7.1", features = ["elasticsearch"] }
+bee_search = { version = "1.8.0", features = ["elasticsearch"] }
 ```
 
 ## Поддерживаемые базы данных

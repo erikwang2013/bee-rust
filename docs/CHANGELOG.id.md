@@ -4,6 +4,21 @@
 
 > Pemberian versi: selama proyek masih 1.x, rilis minor dapat memuat perubahan yang memutus API; pin versi persis jika Anda melakukan match `OrmError` secara menyeluruh. Lihat 1.3.0 dan 1.6.0.
 
+## [1.8.0] — 2026-12-28
+
+### Ditambahkan
+- `bee_cache`: `ProtectedCache` membungkus `Cache` dengan `get_or_load(key, ttl, loader)` bergaya cache-aside — singleflight dalam proses per kunci menggabungkan pemuatan konkuren (cache breakdown), nilai yang hilang di-cache dengan penanda negatif dan `negative_ttl` yang dapat dikonfigurasi (default 30s, penetration), dan TTL tersimpan diberi jitter lewat `ttl_jitter` (default ±10%, avalanche); `invalidate(key)` membersihkan kedua jenis entri dan memakai pemeriksaan epoch agar pemuatan yang berbarengan tidak menyimpan nilai basi. Entri memakai namespace kunci khusus `bee:protect:val:` / `bee:protect:neg:`; error backend cache turun ke loader.
+- `bee_orm`: `CheckedConn` mengimplementasikan `Db` untuk SQLite, PostgreSQL, dan MySQL, sehingga operasi `Model` / `QuerySet` (termasuk read-back `create()`) berjalan di dalam transaksi `begin()` pada koneksi checkout yang sama. Transaksi yang belum di-commit tetap di-rollback saat `CheckedConn` di-drop: SQLite secara sinkron, PostgreSQL dan MySQL dengan menjalankan `ROLLBACK` best-effort pada runtime Tokio saat ini (MySQL kembali ke reset check-out pool bila tidak ada runtime).
+- `bee_router`: middleware idempotensi/replay opt-in — `Router::idempotency(IdempotencyConfig::new(cache))` menangani `Idempotency-Key` pada permintaan non-GET/HEAD. Kunci cache buram mencakup metode, path/query, Host, Authorization, Cookie, kunci, dan body permintaan; respons `2xx` yang selesai hingga `max_body` (default 1 MiB) disimpan selama `ttl` (default 24h; respons dengan `Set-Cookie` atau `Vary` tidak di-cache) dan diputar ulang dengan `X-Bee-Idempotency: replayed` saat retry. Kunci tidak valid mengembalikan 400, body permintaan terlalu besar (default 2 MiB) mengembalikan 413, duplikat konkuren dalam proses mengembalikan 409 `in-progress`; operasi cache dibatasi oleh `cache_timeout` (default 2s).
+
+### Diubah
+- `bee_orm`: `CheckedConn` MySQL menyimpan koneksi di balik mutex async internal dan menyerialkan read-back insert multi-statement serta kontrol transaksi di bawah satu lock; `CheckedConn` SQLite memakai mutex internal agar dapat mengimplementasikan `Db`; helper konversi PostgreSQL dipindah ke `pool/postgres/convert.rs` (tanpa perubahan API).
+
+### Batasan
+- Singleflight `ProtectedCache` dan penjaga duplikat in-flight idempotensi bersifat lokal per proses; beberapa instans masih dapat menjalankan loader/permintaan yang sama secara konkuren kecuali dikoordinasikan dengan `RedisLock` atau sticky routing. `ProtectedCache::invalidate` tidak menyediakan urutan versi cache antar proses.
+- Idempotensi hanya menyimpan respons `2xx`, tidak pernah respons dengan `Set-Cookie` atau `Vary`; header hop-by-hop, `Content-Length`, dan `Date` dihapus lalu dibangun ulang saat replay. Hanya header `Idempotency-Key` yang dikenali.
+- Panggilan `Db` `CheckedConn` SQLite tetap sinkron dan dapat memblokir task async; rollback saat drop MySQL membutuhkan runtime Tokio aktif (jika tidak, transaksi di-rollback oleh reset check-out pool berikutnya).
+
 ## [1.7.1] — 2026-12-28
 
 ### Keamanan

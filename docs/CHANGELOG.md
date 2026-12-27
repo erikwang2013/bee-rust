@@ -4,6 +4,21 @@
 
 > Versioning: while the project is 1.x, minor releases may include API-breaking changes; pin an exact version if you match `OrmError` exhaustively. See 1.3.0 and 1.6.0.
 
+## [1.8.0] — 2026-12-28
+
+### Added
+- `bee_cache`: `ProtectedCache` wraps `Cache` with cache-aside `get_or_load(key, ttl, loader)` — per-key in-process singleflight coalesces concurrent loads (cache breakdown), missing values are cached under a negative marker with configurable `negative_ttl` (default 30s, penetration), and stored TTLs are jittered by `ttl_jitter` (default ±10%, avalanche); `invalidate(key)` clears both entries and uses an epoch check so loads racing with it do not store stale values. Entries use reserved `bee:protect:val:` / `bee:protect:neg:` key namespaces; cache backend errors degrade to the loader.
+- `bee_orm`: `CheckedConn` implements `Db` for SQLite, PostgreSQL, and MySQL, so `Model` / `QuerySet` operations (including `create()` read-back) run inside the `begin()` transaction on the same checked-out connection. Uncommitted transactions still roll back when a `CheckedConn` is dropped: SQLite synchronously, PostgreSQL and MySQL by spawning a best-effort `ROLLBACK` on the current Tokio runtime (MySQL falls back to the pool's check-out reset without a runtime).
+- `bee_router`: opt-in idempotency/replay middleware — `Router::idempotency(IdempotencyConfig::new(cache))` handles `Idempotency-Key` on non-GET/HEAD requests. The opaque cache key scopes method, path/query, Host, Authorization, Cookie, key, and request body; completed `2xx` responses up to `max_body` (default 1 MiB) are stored for `ttl` (default 24h; responses with `Set-Cookie` or `Vary` are not cached) and replayed with `X-Bee-Idempotency: replayed` on retry. Invalid keys return 400, oversized request bodies (default 2 MiB) return 413, in-process concurrent duplicates return 409 `in-progress`; cache operations are bounded by `cache_timeout` (default 2s).
+
+### Changed
+- `bee_orm`: MySQL `CheckedConn` keeps the connection behind an internal async mutex and serializes multi-statement insert read-back and transaction control under one lock; SQLite `CheckedConn` uses an internal mutex so it can implement `Db`; PostgreSQL conversion helpers moved to `pool/postgres/convert.rs` (no API change).
+
+### Limitations
+- `ProtectedCache` singleflight and the idempotency in-flight duplicate guard are process-local; multiple instances can still run the same loader/request concurrently unless coordinated with `RedisLock` or sticky routing. `ProtectedCache::invalidate` does not provide cross-process cache-version ordering.
+- Idempotency stores only `2xx` responses, never responses with `Set-Cookie` or `Vary`; hop-by-hop headers, `Content-Length`, and `Date` are stripped and rebuilt on replay. Only the `Idempotency-Key` header is honored.
+- SQLite `CheckedConn` `Db` calls remain synchronous and may block the async task; MySQL drop-rollback needs a live Tokio runtime (otherwise the transaction is rolled back by the pool's next check-out reset).
+
 ## [1.7.1] — 2026-12-28
 
 ### Security

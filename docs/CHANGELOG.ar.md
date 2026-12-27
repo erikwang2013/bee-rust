@@ -4,6 +4,21 @@
 
 > الإصدارات: ما دام المشروع في 1.x، قد تتضمّن الإصدارات الثانوية تغييرات كاسرة للـ API؛ ثبّت إصدارًا محدّدًا إذا كنت تطابق `OrmError` بشكل شامل. راجع 1.3.0 و1.6.0.
 
+## [1.8.0] — 2026-12-28
+
+### أُضيف
+- `bee_cache`: يغلّف `ProtectedCache` الصنف `Cache` بـ `get_or_load(key, ttl, loader)` بنمط cache-aside — يدمج singleflight داخل العملية لكل مفتاح التحميلات المتزامنة (منع cache breakdown)، وتُخزَّن القيم الغائبة بعلامة سلبية مع `negative_ttl` قابل للضبط (الافتراضي 30s، منع penetration)، وتُطبَّق على TTL المخزّنة إزاحة عبر `ttl_jitter` (الافتراضي ±10%، منع avalanche)؛ `invalidate(key)` يمسح نوعي الإدخالات ويستخدم فحص epoch حتى لا تخزّن التحميلات المتسابقة قيمًا قديمة. تستخدم الإدخالات نطاقي المفاتيح المحجوزين `bee:protect:val:` / `bee:protect:neg:`؛ وأخطاء خلفية الكاش تتراجع إلى loader.
+- `bee_orm`: ينفّذ `CheckedConn` الواجهة `Db` لـ SQLite وPostgreSQL وMySQL، فتعمل عمليات `Model` / `QuerySet` (بما فيها قراءة `create()` الراجعة) داخل معاملة `begin()` على الاتصال نفسه المستخرج من المجمع. لا تزال المعاملات غير المُثبَّتة تتراجع عند إسقاط `CheckedConn`: في SQLite بشكل متزامن، وفي PostgreSQL وMySQL عبر تشغيل `ROLLBACK` بأفضل جهد على runtime Tokio الحالي (وMySQL يرجع إلى reset المجمع عند الاستخراج إن لم يوجد runtime).
+- `bee_router`: وسيط idempotency/replay اختياري — يعالج `Router::idempotency(IdempotencyConfig::new(cache))` ترويسة `Idempotency-Key` في الطلبات غير GET/HEAD. يشمل مفتاح الكاش المعتم طريقة الطلب وpath/query وHost وAuthorization وCookie والمفتاح وجسم الطلب؛ وتُخزَّن استجابات `2xx` المكتملة حتى `max_body` (الافتراضي 1 MiB) لمدة `ttl` (الافتراضي 24h؛ ولا تُخزَّن الاستجابات التي تحمل `Set-Cookie` أو `Vary`) وتُعاد عند retry مع `X-Bee-Idempotency: replayed`. المفاتيح غير الصالحة تعيد 400، وأجسام الطلبات الأكبر من الحد (الافتراضي 2 MiB) تعيد 413، والتكرارات المتزامنة داخل العملية تعيد 409 `in-progress`؛ وعمليات الكاش محدودة بـ `cache_timeout` (الافتراضي 2s).
+
+### تغيّر
+- `bee_orm`: يبقي `CheckedConn` في MySQL الاتصال خلف mutex async داخلي ويسلسل قراءة الإدراج متعدد العبارات والتحكم بالمعاملات تحت قفل واحد؛ ويستخدم `CheckedConn` في SQLite mutexًا داخليًا لتنفيذ `Db`؛ ونُقلت مساعدات التحويل الخاصة بـ PostgreSQL إلى `pool/postgres/convert.rs` (دون تغيير في API).
+
+### قيود
+- singleflight في `ProtectedCache` وحارس التكرار في الطيران لوسيط idempotency محليان للعملية؛ يمكن لعدة نسخ تشغيل نفس الـ loader/الطلب بالتزامن ما لم تُنسَّق عبر `RedisLock` أو التوجيه اللاصق (sticky routing). لا يوفر `ProtectedCache::invalidate` ترتيبًا لإصدارات الكاش بين العمليات.
+- يخزّن idempotency استجابات `2xx` فقط، ولا يخزّن أبدًا الاستجابات التي تحمل `Set-Cookie` أو `Vary`؛ تُزال ترويسات hop-by-hop و`Content-Length` و`Date` وتُعاد بناؤها عند replay. لا تُحترم إلا ترويسة `Idempotency-Key`.
+- تبقى نداءات `Db` في `CheckedConn` لـ SQLite متزامنة وقد تحجب مهمة async؛ ويحتاج rollback عند إسقاط MySQL إلى runtime Tokio حيّ (وإلا تتراجع المعاملة عبر reset المجمع في الاستخراج التالي).
+
 ## [1.7.1] — 2026-12-28
 
 ### الأمان

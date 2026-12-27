@@ -139,6 +139,7 @@ MVC controllers: `Controller` trait + `Context`, with route namespaces, RESTful 
 - Session access: `ctx.session` / `ctx.session_mut()`; cookie attributes via `ContextConfig::cookie_options` (`Secure` / `SameSite` / `Path`)
 - Controller mounting: `Router::context(ContextConfig::new(cache, templates))`, then `ns.controller("/path", MyController)` runs the full Session + Filter + `dispatch` pipeline (see the API reference)
 - Latency budget (opt-in): `Router::latency(LatencyConfig::new(cache))` gives GET/HEAD a default 6 ms total budget (4 ms handler + 2 ms cache-fallback reserve); public responses are cached and replayed on timeout with `X-Bee-Cache: stale`, or the request returns 504. Writes keep the 30 s timeout; `LatencyStats` exposes P50/P99.
+- Idempotent replay (opt-in): `Router::idempotency(IdempotencyConfig::new(cache))` requires an `Idempotency-Key` on non-GET/HEAD requests (1–128 ASCII alphanumerics or `-_.`, otherwise 400); the hashed key is scoped by method, path, `Host`, `Authorization`, `Cookie`, and body; completed 2xx responses (≤ 1 MiB) replay with `X-Bee-Idempotency: replayed`, oversized request bodies return 413, and an in-process duplicate returns 409 `in-progress`; cache I/O is bounded by a 2 s timeout.
 
 ### Security Detection (`security` feature)
 
@@ -150,7 +151,7 @@ let security = SecurityFilter::new();  // all 32 detectors enabled
 
 ### ORM (bee_orm)
 
-`#[derive(Model)]` derive macro (with `#[bee(table / column / pk / auto / ignore / auto_now_add / soft_delete / shard_key / index / unique)]`) + QuerySet chained queries and execution (`all` / `one` / `count` / `exists` / `update` / `delete` / `filter_in`, aggregates `sum` / `avg` / `min` / `max`) + non-destructive migrations (`migrate::create_table` / `add_missing_columns` / `sync`, with `#[bee(unique)]` / `#[bee(index)]` creating indexes) + relation reads (`belongs_to` / has_many `children*` / many-to-many `m2m`) + JSON columns (`serde_json::Value`) + connection pools for all three backends (transactions and timeouts included), supporting SQLite, PostgreSQL, MySQL, and TiDB; key-required sharding (`ShardedPools` + `HashRouter` — `#[bee(shard_key)]` / `for_model` route straight from an instance; the shard key must be caller-supplied — never an auto/timestamp field — and NULL is not routable; every query must carry a shard key, no cross-shard queries or transactions). MySQL 5.7–9.x and MariaDB 10.11+ are supported; `sync_all_parallel` migrates every shard concurrently, and `all_shards()` / `pools()` expose the configured pools for operations. A shared `PoolStatus` / `pool_status()` and the `TimedDb` slow-query wrapper cover all backends; sharding failures have their own `OrmError::ShardError`, and `OrmError` is `#[non_exhaustive]`.
+`#[derive(Model)]` derive macro (with `#[bee(table / column / pk / auto / ignore / auto_now_add / soft_delete / shard_key / index / unique)]`) + QuerySet chained queries and execution (`all` / `one` / `count` / `exists` / `update` / `delete` / `filter_in`, aggregates `sum` / `avg` / `min` / `max`) + non-destructive migrations (`migrate::create_table` / `add_missing_columns` / `sync`, with `#[bee(unique)]` / `#[bee(index)]` creating indexes) + relation reads (`belongs_to` / has_many `children*` / many-to-many `m2m`) + JSON columns (`serde_json::Value`) + connection pools for all three backends (transactions and timeouts included), supporting SQLite, PostgreSQL, MySQL, and TiDB; key-required sharding (`ShardedPools` + `HashRouter` — `#[bee(shard_key)]` / `for_model` route straight from an instance; the shard key must be caller-supplied — never an auto/timestamp field — and NULL is not routable; every query must carry a shard key, no cross-shard queries or transactions). MySQL 5.7–9.x and MariaDB 10.11+ are supported; `sync_all_parallel` migrates every shard concurrently, and `all_shards()` / `pools()` expose the configured pools for operations. A shared `PoolStatus` / `pool_status()` and the `TimedDb` slow-query wrapper cover all backends; sharding failures have their own `OrmError::ShardError`, and `OrmError` is `#[non_exhaustive]`. `CheckedConn` implements `Db`, so `Model` / `QuerySet` operations (including `create()`'s read-back) run inside a `begin()` transaction on the same connection; dropping or erroring rolls back (SQLite synchronously, PostgreSQL/MySQL best-effort on the Tokio runtime, with MySQL falling back to the pool's check-out reset without a runtime), and MySQL multi-statement insert/transaction operations serialize under one lock.
 
 ### Config (bee_config)
 
@@ -158,7 +159,7 @@ let security = SecurityFilter::new();  // all 32 detectors enabled
 
 ### Storage Engines
 
-Unified trait abstractions for KV / Cache (Redis / Memcached), Search (Elasticsearch / OpenSearch / ClickHouse), Graph (Neo4j / NebulaGraph / ArangoDB), and Time Series (InfluxDB / IoTDB / QuestDB), with drivers compiled behind feature gates. The Redis backends use a real connection pool (`deadpool-redis`), and `bee_kv::RedisLock` provides a distributed lock (`SET NX PX` acquire + Lua release, bounded `acquire` waiting, and `try_lock_with_watchdog` auto-renewal). Redis pools expose `status()` / `RedisPoolStatus` and `RedisOptions` with a configurable response timeout; `redis-tls` enables `rediss://` and ACL credentials in the URL; `redis-sentinel` / `redis-cluster` add Sentinel and Cluster KV/cache backends; the shared pool plumbing and Memcache helpers live in `bee_cache::shared`. The first Sentinel URL also supplies the master connection's ACL credentials, database, protocol, and TLS; pooled connections are still PING-recycled without a role check, so a demoted old master that stays reachable may keep serving. Cluster commands are not bounded by the response timeout. Search ships ES/OS scroll paging (`search_scroll` / `scroll_id`); InfluxDB supports `.with_token()`, and Neo4j / ArangoDB support `.with_basic_auth()`.
+Unified trait abstractions for KV / Cache (Redis / Memcached), Search (Elasticsearch / OpenSearch / ClickHouse), Graph (Neo4j / NebulaGraph / ArangoDB), and Time Series (InfluxDB / IoTDB / QuestDB), with drivers compiled behind feature gates. The Redis backends use a real connection pool (`deadpool-redis`), and `bee_kv::RedisLock` provides a distributed lock (`SET NX PX` acquire + Lua release, bounded `acquire` waiting, and `try_lock_with_watchdog` auto-renewal). Redis pools expose `status()` / `RedisPoolStatus` and `RedisOptions` with a configurable response timeout; `redis-tls` enables `rediss://` and ACL credentials in the URL; `redis-sentinel` / `redis-cluster` add Sentinel and Cluster KV/cache backends; the shared pool plumbing and Memcache helpers live in `bee_cache::shared`. The first Sentinel URL also supplies the master connection's ACL credentials, database, protocol, and TLS; pooled connections are still PING-recycled without a role check, so a demoted old master that stays reachable may keep serving. Cluster commands are not bounded by the response timeout. Search ships ES/OS scroll paging (`search_scroll` / `scroll_id`); InfluxDB supports `.with_token()`, and Neo4j / ArangoDB support `.with_basic_auth()`. `bee_cache::ProtectedCache` adds cache-aside `get_or_load(key, ttl, loader)` with per-key in-process singleflight (guarding against breakdown), negative caching (`negative_ttl`, default 30 s, guarding against penetration), TTL jitter (`ttl_jitter`, default ±10%, guarding against avalanche), and `invalidate(key)` with an epoch check; it reserves the `bee:protect:val:` / `bee:protect:neg:` namespaces. Singleflight is process-local — use `RedisLock` across instances.
 
 ### Session, Logging, Templates
 
@@ -203,7 +204,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.7.1", features = ["full"] }
+bee_rust = { version = "1.8.0", features = ["full"] }
 ```
 
 ## Tech Stack
@@ -235,14 +236,14 @@ bee_rust = { version = "1.7.1", features = ["full"] }
 | Crate | Purpose | Beego Equivalent |
 |-------|---------|-----------------|
 | `bee_rust` | Meta crate, unified entry | — |
-| `bee_router` | Routing + Controller + Context + Filter | `server/web`, `context` |
-| `bee_orm` | ORM + QuerySet + sharding ergonomics + pool observability | `client/orm` |
+| `bee_router` | Routing + Controller + Context + Filter + idempotent replay | `server/web`, `context` |
+| `bee_orm` | ORM + QuerySet + sharding ergonomics + pool observability + transactional CheckedConn | `client/orm` |
 | `bee_kv` | Unified KV/Cache + Redis pool/lock/TLS/HA | `client/cache` (extended) |
 | `bee_search` | Search/Analytics engine | — (new) |
 | `bee_graph` | Graph database | — (new) |
 | `bee_tsdb` | Time series database | — (new) |
 | `bee_config` | Config + hot-reload | `client/config` |
-| `bee_cache` | Cache abstraction | `client/cache` |
+| `bee_cache` | Cache abstraction + ProtectedCache (singleflight / negative caching / jitter) | `client/cache` |
 | `bee_session` | session management (Memory/Redis implemented; Cookie/Database planned) | `server/web/session` |
 | `bee_logs` | Logging | `logs` |
 | `bee_template` | Template rendering | — (enhanced) |
@@ -250,22 +251,22 @@ bee_rust = { version = "1.7.1", features = ["full"] }
 
 ## Test Coverage
 
-492 tests passing across all crates:
+530 tests passing across all crates:
 
 | Crate | Tests |
 |-------|-------|
 | bee_config | 10 |
-| bee_cache | 28 |
+| bee_cache | 40 |
 | bee_template | 2 |
 | bee_logs | 3 |
 | bee_kv | 37 |
 | bee_search | 23 |
 | bee_graph | 21 |
 | bee_tsdb | 21 |
-| bee_orm | 221 |
+| bee_orm | 225 |
 | bee_orm_macro | 27 |
 | bee_session | 3 |
-| bee_router | 65 |
+| bee_router | 87 |
 | bee_cli | 31 |
 
 ## Support

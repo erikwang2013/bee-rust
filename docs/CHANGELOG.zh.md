@@ -4,6 +4,21 @@
 
 > 版本策略：项目处于 1.x 期间，次版本可能包含破坏性 API 变更；如果对 `OrmError` 做穷举 match，请锁定精确版本。参见 1.3.0 与 1.6.0。
 
+## [1.8.0] — 2026-12-28
+
+### 新增
+- `bee_cache`：`ProtectedCache` 包装 `Cache` 提供 cache-aside 的 `get_or_load(key, ttl, loader)`——按 key 的进程内单飞合并并发加载（防击穿），缺失值以负缓存标记写入（`negative_ttl` 默认 30s，防穿透），存储 TTL 按 `ttl_jitter` 抖动（默认 ±10%，防雪崩）；`invalidate(key)` 清理两种条目并用 epoch 校验避免与在途加载竞态写入旧值。条目使用保留键命名空间 `bee:protect:val:` / `bee:protect:neg:`；缓存后端错误会降级到 loader。
+- `bee_orm`：SQLite、PostgreSQL、MySQL 的 `CheckedConn` 实现 `Db`，`Model` / `QuerySet` 操作（含 `create()` 回读）可在 `begin()` 事务中沿同一连接执行。`CheckedConn` 被丢弃时未提交事务仍会回滚：SQLite 同步回滚，PostgreSQL / MySQL 在当前 Tokio runtime 上派生尽力而为的 `ROLLBACK`（MySQL 无 runtime 时回退到连接池取出时 reset）。
+- `bee_router`：可选幂等/重放中间件——`Router::idempotency(IdempotencyConfig::new(cache))` 对非 GET/HEAD 请求处理 `Idempotency-Key`。不透明缓存键包含方法、路径/查询、Host、Authorization、Cookie、幂等键与请求体；完成的 `2xx` 响应（body ≤ `max_body`，默认 1 MiB）按 `ttl`（默认 24h；含 `Set-Cookie` 或 `Vary` 的响应不缓存）保存，重试时重放并加 `X-Bee-Idempotency: replayed`。非法键返回 400，请求体超限（默认 2 MiB）返回 413，进程内并发的同键请求返回 409 `in-progress`；缓存操作受 `cache_timeout`（默认 2s）限制。
+
+### 变更
+- `bee_orm`：MySQL `CheckedConn` 用内部异步互斥锁保护连接，将多语句插入回读与事务控制串行在同一把锁下；SQLite `CheckedConn` 使用内部互斥锁以支持 `Db` 实现；PostgreSQL 转换辅助函数移到 `pool/postgres/convert.rs`（无 API 变化）。
+
+### 限制
+- `ProtectedCache` 单飞与幂等中间件的在途去重仅限单进程；多实例仍需 `RedisLock` 或粘性路由协调，否则仍可能并发执行同一加载/请求。`ProtectedCache::invalidate` 不提供跨进程缓存版本顺序。
+- 幂等只缓存 `2xx` 响应，绝不缓存含 `Set-Cookie` 或 `Vary` 的响应；逐跳头、`Content-Length` 与 `Date` 在存储前剥离、重放时重建。仅识别 `Idempotency-Key` 头。
+- SQLite `CheckedConn` 的 `Db` 调用仍是同步的，可能阻塞异步任务；MySQL 的 Drop 回滚需要活跃 Tokio runtime（否则由连接池下次取出时 reset 回滚）。
+
 ## [1.7.1] — 2026-12-28
 
 ### 安全

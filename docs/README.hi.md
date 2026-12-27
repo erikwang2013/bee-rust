@@ -193,6 +193,7 @@ MVC कंट्रोलर: `Controller` trait + `Context`, रूट ने�
 - रीडायरेक्ट / रोकना: `ctx.redirect()` / `ctx.abort()`
 - सत्र और पैरामीटर: `ctx.session` / `ctx.session_mut()`
 - लेटेंसी बजट (वैकल्पिक): `Router::latency(LatencyConfig::new(cache))` GET/HEAD को डिफ़ॉल्ट 6 ms का कुल बजट देता है (4 ms हैंडलर + 2 ms कैश-फ़ॉलबैक आरक्षित); सार्वजनिक प्रतिक्रियाएँ कैश की जाती हैं और टाइमआउट पर `X-Bee-Cache: stale` के साथ दोबारा भेजी जाती हैं, अन्यथा अनुरोध 504 लौटाता है। लिखने के संचालन 30 s टाइमआउट बनाए रखते हैं; `LatencyStats` P50/P99 उजागर करता है।
+- इडेम्पोटेंट रीप्ले (वैकल्पिक): `Router::idempotency(IdempotencyConfig::new(cache))` गैर-GET/HEAD अनुरोधों पर `Idempotency-Key` की माँग करता है (1–128 ASCII अल्फ़ान्यूमेरिक या `-_.`, अन्यथा 400); हैश की गई कुंजी का स्कोप method, path, `Host`, `Authorization`, `Cookie` और body से तय होता है; पूर्ण 2xx प्रतिक्रियाएँ (≤ 1 MiB) `X-Bee-Idempotency: replayed` के साथ दोबारा भेजी जाती हैं, बड़े अनुरोध body पर 413, और प्रक्रिया के भीतर चल रहे डुप्लिकेट पर 409 `in-progress`; कैश I/O की टाइमआउट सीमा 2 s है।
 
 ### सुरक्षा जाँच (`security` feature)
 
@@ -204,7 +205,7 @@ let security = SecurityFilter::new();  // सभी 32 डिटेक्टर 
 
 ### ORM (bee_orm)
 
-`#[derive(Model)]` डिराइव मैक्रो (`#[bee(table / column / pk / auto / ignore / auto_now_add / soft_delete / shard_key)]` सहित) + QuerySet चेन क्वेरी और निष्पादन (`all` / `one` / `count` / `exists` / `update` / `delete` / `filter_in`, एग्रीगेट `sum` / `avg` / `min` / `max`) + गैर-विनाशकारी माइग्रेशन (`migrate::create_table` / `add_missing_columns` / `sync`) + संबंध पढ़ना (`belongs_to` / has_many `children*` / many-to-many `m2m`) + JSON कॉलम (`serde_json::Value`) + तीनों बैकएंड के लिए कनेक्शन पूल (ट्रांज़ैक्शन और टाइमआउट सहित), SQLite, PostgreSQL, MySQL, TiDB का समर्थन करता है; key-required डेटाबेस/टेबल शार्डिंग (`ShardedPools` + `HashRouter` — `#[bee(shard_key)]` / `for_model` सीधे इंस्टेंस से रूट करते हैं; शार्ड कुंजी कॉलर द्वारा दी जानी चाहिए — कभी भी auto/टाइमस्टैम्प फ़ील्ड नहीं — और NULL रूट करने योग्य नहीं है; हर क्वेरी में शार्ड कुंजी होनी चाहिए, क्रॉस-शार्ड क्वेरी या ट्रांजैक्शन समर्थित नहीं हैं)। MySQL 5.7–9.x और MariaDB 10.11+ समर्थित हैं; `sync_all_parallel` सभी शार्ड को समवर्ती रूप से माइग्रेट करता है, और `all_shards()` / `pools()` संचालन के लिए कॉन्फ़िगर किए गए पूल उजागर करते हैं। साझा `PoolStatus` / `pool_status()` और धीमी क्वेरी के लिए `TimedDb` रैपर सभी बैकएंड पर लागू होते हैं; शार्डिंग विफलताओं का अपना `OrmError::ShardError` है, और `OrmError` `#[non_exhaustive]` है।
+`#[derive(Model)]` डिराइव मैक्रो (`#[bee(table / column / pk / auto / ignore / auto_now_add / soft_delete / shard_key)]` सहित) + QuerySet चेन क्वेरी और निष्पादन (`all` / `one` / `count` / `exists` / `update` / `delete` / `filter_in`, एग्रीगेट `sum` / `avg` / `min` / `max`) + गैर-विनाशकारी माइग्रेशन (`migrate::create_table` / `add_missing_columns` / `sync`) + संबंध पढ़ना (`belongs_to` / has_many `children*` / many-to-many `m2m`) + JSON कॉलम (`serde_json::Value`) + तीनों बैकएंड के लिए कनेक्शन पूल (ट्रांज़ैक्शन और टाइमआउट सहित), SQLite, PostgreSQL, MySQL, TiDB का समर्थन करता है; key-required डेटाबेस/टेबल शार्डिंग (`ShardedPools` + `HashRouter` — `#[bee(shard_key)]` / `for_model` सीधे इंस्टेंस से रूट करते हैं; शार्ड कुंजी कॉलर द्वारा दी जानी चाहिए — कभी भी auto/टाइमस्टैम्प फ़ील्ड नहीं — और NULL रूट करने योग्य नहीं है; हर क्वेरी में शार्ड कुंजी होनी चाहिए, क्रॉस-शार्ड क्वेरी या ट्रांजैक्शन समर्थित नहीं हैं)। MySQL 5.7–9.x और MariaDB 10.11+ समर्थित हैं; `sync_all_parallel` सभी शार्ड को समवर्ती रूप से माइग्रेट करता है, और `all_shards()` / `pools()` संचालन के लिए कॉन्फ़िगर किए गए पूल उजागर करते हैं। साझा `PoolStatus` / `pool_status()` और धीमी क्वेरी के लिए `TimedDb` रैपर सभी बैकएंड पर लागू होते हैं; शार्डिंग विफलताओं का अपना `OrmError::ShardError` है, और `OrmError` `#[non_exhaustive]` है। `CheckedConn` `Db` लागू करता है, इसलिए `Model` / `QuerySet` संचालन (जिसमें `create()` के बाद की रीड-बैक भी शामिल है) उसी कनेक्शन पर `begin()` ट्रांज़ैक्शन के भीतर चलते हैं; ड्रॉप होने या त्रुटि पर रोलबैक होता है (SQLite में सिंक्रोनस, PostgreSQL/MySQL में Tokio रनटाइम पर best-effort, और रनटाइम न होने पर MySQL पूल चेक-आउट रीसेट पर वापस आता है), और MySQL की बहु-स्टेटमेंट insert/ट्रांज़ैक्शन प्रक्रियाएँ एक ही लॉक के नीचे क्रमबद्ध होती हैं।
 
 ### कॉन्फ़िगरेशन प्रबंधन (bee_config)
 
@@ -212,7 +213,7 @@ let security = SecurityFilter::new();  // सभी 32 डिटेक्टर 
 
 ### स्टोरेज इंजन
 
-KV / Cache (Redis / Memcached), खोज इंजन (Elasticsearch / OpenSearch / ClickHouse), ग्राफ़ डेटाबेस (Neo4j / NebulaGraph / ArangoDB), टाइम-सीरीज़ डेटाबेस (InfluxDB / IoTDB / QuestDB) के लिए एकीकृत trait अमूर्तता, ड्राइवर feature gate के पीछे संकलित होते हैं। Redis बैकएंड वास्तविक कनेक्शन पूल (`deadpool-redis`) का उपयोग करते हैं, और `bee_kv::RedisLock` वितरित लॉक प्रदान करता है (`SET NX PX` अधिग्रहण + Lua रिलीज़, सीमित `acquire` प्रतीक्षा, और `try_lock_with_watchdog` स्वतः नवीनीकरण)। Redis पूल `status()` / `RedisPoolStatus` और कॉन्फ़िगर करने योग्य प्रतिक्रिया टाइमआउट वाला `RedisOptions` उजागर करते हैं; `redis-tls` `rediss://` और URL में ACL क्रेडेंशियल सक्षम करता है; `redis-sentinel` / `redis-cluster` Sentinel और Cluster KV/कैश बैकएंड जोड़ते हैं। पहला Sentinel URL master कनेक्शन के ACL क्रेडेंशियल, डेटाबेस, प्रोटोकॉल और TLS भी प्रदान करता है; पूल किए गए कनेक्शन अब भी भूमिका जाँच के बिना PING द्वारा पुनर्चक्रित होते हैं, इसलिए पदावनत पुराना master यदि पहुँच योग्य रहता है तो सेवा देता रह सकता है। Cluster कमांड प्रतिक्रिया टाइमआउट से सीमित नहीं हैं।
+KV / Cache (Redis / Memcached), खोज इंजन (Elasticsearch / OpenSearch / ClickHouse), ग्राफ़ डेटाबेस (Neo4j / NebulaGraph / ArangoDB), टाइम-सीरीज़ डेटाबेस (InfluxDB / IoTDB / QuestDB) के लिए एकीकृत trait अमूर्तता, ड्राइवर feature gate के पीछे संकलित होते हैं। Redis बैकएंड वास्तविक कनेक्शन पूल (`deadpool-redis`) का उपयोग करते हैं, और `bee_kv::RedisLock` वितरित लॉक प्रदान करता है (`SET NX PX` अधिग्रहण + Lua रिलीज़, सीमित `acquire` प्रतीक्षा, और `try_lock_with_watchdog` स्वतः नवीनीकरण)। Redis पूल `status()` / `RedisPoolStatus` और कॉन्फ़िगर करने योग्य प्रतिक्रिया टाइमआउट वाला `RedisOptions` उजागर करते हैं; `redis-tls` `rediss://` और URL में ACL क्रेडेंशियल सक्षम करता है; `redis-sentinel` / `redis-cluster` Sentinel और Cluster KV/कैश बैकएंड जोड़ते हैं। पहला Sentinel URL master कनेक्शन के ACL क्रेडेंशियल, डेटाबेस, प्रोटोकॉल और TLS भी प्रदान करता है; पूल किए गए कनेक्शन अब भी भूमिका जाँच के बिना PING द्वारा पुनर्चक्रित होते हैं, इसलिए पदावनत पुराना master यदि पहुँच योग्य रहता है तो सेवा देता रह सकता है। Cluster कमांड प्रतिक्रिया टाइमआउट से सीमित नहीं हैं। `bee_cache::ProtectedCache` कैश में cache-aside `get_or_load(key, ttl, loader)` जोड़ता है — प्रति-कुंजी प्रक्रिया-स्थानीय singleflight (breakdown से सुरक्षा), नेगेटिव कैशिंग (`negative_ttl`, डिफ़ॉल्ट 30 s, penetration से सुरक्षा), TTL जिटर (`ttl_jitter`, डिफ़ॉल्ट ±10%, avalanche से सुरक्षा) और epoch जाँच वाला `invalidate(key)`; यह `bee:protect:val:` / `bee:protect:neg:` नेमस्पेस आरक्षित रखता है। singleflight केवल प्रक्रिया के भीतर है — कई इंस्टेंस के लिए `RedisLock` उपयोग करें।
 
 ### Session, लॉग, टेम्पलेट
 
@@ -265,7 +266,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.7.1", features = ["full"] }
+bee_rust = { version = "1.8.0", features = ["full"] }
 ```
 
 ## तकनीकी विवरण
@@ -299,14 +300,14 @@ bee_rust = { version = "1.7.1", features = ["full"] }
 | Crate | कार्य | Beego समकक्ष |
 |-------|------|-----------|
 | `bee_rust` | मेटा crate, एकीकृत प्रवेश बिंदु | — |
-| `bee_router` | रूटिंग + कंट्रोलर + Context + फ़िल्टर | `server/web`, `context` |
-| `bee_orm` | ORM + QuerySet | `client/orm` |
+| `bee_router` | रूटिंग + कंट्रोलर + Context + फ़िल्टर + इडेम्पोटेंट रीप्ले | `server/web`, `context` |
+| `bee_orm` | ORM + QuerySet + ट्रांज़ैक्शनल CheckedConn | `client/orm` |
 | `bee_kv` | KV/Cache एकीकृत अमूर्तता | `client/cache` (विस्तारित) |
 | `bee_search` | खोज/विश्लेषण इंजन | — (नया) |
 | `bee_graph` | ग्राफ़ डेटाबेस | — (नया) |
 | `bee_tsdb` | टाइम-सीरीज़ डेटाबेस | — (नया) |
 | `bee_config` | कॉन्फ़िगरेशन प्रबंधन + हॉट-अपडेट | `client/config` |
-| `bee_cache` | कैश अमूर्तता | `client/cache` |
+| `bee_cache` | कैश अमूर्तता + ProtectedCache (singleflight / नेगेटिव कैश / जिटर) | `client/cache` |
 | `bee_session` | Session प्रबंधन (Memory/Redis लागू; Cookie/Database योजनाबद्ध) | `server/web/session` |
 | `bee_logs` | लॉगिंग | `logs` |
 | `bee_template` | टेम्पलेट रेंडरिंग | — (वर्धित) |
@@ -314,22 +315,22 @@ bee_rust = { version = "1.7.1", features = ["full"] }
 
 ### परीक्षण कवरेज
 
-पूरे रिपॉज़िटरी में 492 परीक्षण पास:
+पूरे रिपॉज़िटरी में 530 परीक्षण पास:
 
 | Crate | परीक्षण संख्या |
 |-------|--------|
 | bee_config | 10 |
-| bee_cache | 28 |
+| bee_cache | 40 |
 | bee_template | 2 |
 | bee_logs | 3 |
 | bee_kv | 37 |
 | bee_search | 23 |
 | bee_graph | 21 |
 | bee_tsdb | 21 |
-| bee_orm | 221 |
+| bee_orm | 225 |
 | bee_orm_macro | 27 |
 | bee_session | 3 |
-| bee_router | 65 |
+| bee_router | 87 |
 | bee_cli | 31 |
 
 ## समर्थन का स्वागत है

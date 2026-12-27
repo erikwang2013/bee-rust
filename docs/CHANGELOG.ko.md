@@ -4,6 +4,21 @@
 
 > 버전 관리: 프로젝트가 1.x인 동안 마이너 릴리스에 API 호환성을 깨는 변경이 포함될 수 있습니다. `OrmError`를 완전히 match한다면 정확한 버전을 고정하세요. 1.3.0 및 1.6.0을 참고하세요.
 
+## [1.8.0] — 2026-12-28
+
+### 추가
+- `bee_cache`: `ProtectedCache`는 `Cache`를 감싸 cache-aside `get_or_load(key, ttl, loader)`를 제공 — 키별 프로세스 내 singleflight가 동시 로드를 합쳐(cache breakdown 방지), 없는 값은 `negative_ttl`(기본 30s)로 음수 마커를 캐시하고(penetration 방지), 저장 TTL은 `ttl_jitter`(기본 ±10%)로 지터를 적용합니다(avalanche 방지). `invalidate(key)`는 두 종류의 항목을 모두 지우고 epoch 검사로 경쟁 중인 로드가 오래된 값을 저장하지 않게 합니다. 항목은 예약된 키 네임스페이스 `bee:protect:val:` / `bee:protect:neg:`를 사용하며, 캐시 백엔드 오류는 loader로 폴백합니다.
+- `bee_orm`: `CheckedConn`이 SQLite, PostgreSQL, MySQL에 대해 `Db`를 구현해 `Model` / `QuerySet` 작업(`create()` 읽기 반환 포함)이 `begin()` 트랜잭션 안에서 같은 체크아웃된 연결로 실행됩니다. `CheckedConn`이 drop될 때 커밋되지 않은 트랜잭션은 여전히 롤백됩니다: SQLite는 동기식, PostgreSQL과 MySQL은 현재 Tokio runtime에서 best-effort `ROLLBACK`을 실행(MySQL은 runtime이 없으면 풀의 체크아웃 reset으로 폴백).
+- `bee_router`: opt-in 멱등성/리플레이 미들웨어 — `Router::idempotency(IdempotencyConfig::new(cache))`가 비 GET/HEAD 요청의 `Idempotency-Key`를 처리합니다. 불투명 캐시 키는 메서드, path/query, Host, Authorization, Cookie, 키, 요청 본문을 포함하며, 완료된 `2xx` 응답 중 `max_body`(기본 1 MiB) 이하인 것은 `ttl`(기본 24h; `Set-Cookie` 또는 `Vary`가 있는 응답은 캐시하지 않음) 동안 저장되고 재시도 시 `X-Bee-Idempotency: replayed`와 함께 재생됩니다. 잘못된 키는 400, 초과 요청 본문(기본 2 MiB)은 413, 프로세스 내 동시 중복은 409 `in-progress`를 반환하며, 캐시 작업은 `cache_timeout`(기본 2s)으로 제한됩니다.
+
+### 변경됨
+- `bee_orm`: MySQL `CheckedConn`은 내부 async 뮤텍스 뒤에 연결을 유지하고 multi-statement insert 읽기 반환과 트랜잭션 제어를 하나의 락 아래 직렬화합니다; SQLite `CheckedConn`은 `Db` 구현을 위해 내부 뮤텍스를 사용합니다; PostgreSQL 변환 헬퍼는 `pool/postgres/convert.rs`로 이동했습니다(API 변경 없음).
+
+### 제한 사항
+- `ProtectedCache`의 singleflight와 멱등성 미들웨어의 in-flight 중복 가드는 프로세스 로컬입니다; 여러 인스턴스는 `RedisLock`이나 sticky routing으로 조정하지 않으면 같은 loader/요청을 여전히 동시에 실행할 수 있습니다. `ProtectedCache::invalidate`는 프로세스 간 캐시 버전 순서를 제공하지 않습니다.
+- 멱등성은 `2xx` 응답만 저장하며 `Set-Cookie`나 `Vary`가 있는 응답은 절대 저장하지 않습니다; hop-by-hop 헤더, `Content-Length`, `Date`는 제거되고 재생 시 재구성됩니다. `Idempotency-Key` 헤더만 인식합니다.
+- SQLite `CheckedConn`의 `Db` 호출은 동기식으로 남아 async 작업을 블록할 수 있습니다; MySQL의 drop 롤백은 활성 Tokio runtime이 필요합니다(없으면 풀의 다음 체크아웃 reset이 트랜잭션을 롤백).
+
 ## [1.7.1] — 2026-12-28
 
 ### 보안
