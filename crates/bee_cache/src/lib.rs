@@ -81,7 +81,7 @@ impl MemoryCache {
     }
 
     fn maybe_sweep(&self, store: &mut HashMap<String, MemoryEntry>) {
-        if (self.writes.fetch_add(1, Ordering::Relaxed) + 1) % SWEEP_EVERY != 0 {
+        if !(self.writes.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(SWEEP_EVERY) {
             return;
         }
         let now = Instant::now();
