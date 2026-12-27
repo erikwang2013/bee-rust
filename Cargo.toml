@@ -26,10 +26,11 @@ exclude = [
 ]
 
 [workspace.package]
-version = "1.6.2"
+version = "1.7.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/erikwang2013/bee-rust"
+homepage = "https://bee-rust.erik.xyz"
 description = "A production-grade web framework for Rust, inspired by Go's Beego"
 keywords = ["web", "framework", "beego", "mvc", "orm"]
 categories = ["web-programming"]

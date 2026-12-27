@@ -17,7 +17,7 @@ cargo add bee_rust
 
 ```toml
 [dependencies]
-bee_rust = "1.6.2"
+bee_rust = "1.7.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -53,11 +53,11 @@ curl http://localhost:8080/api/v1/health    # OK
 
 ## Feature 플래그
 
-`search`, `graph`, `tsdb`는 기본 `full`에 **포함되지 않습니다**. 명시적으로 활성화하세요.
+`search`, `graph`, `tsdb`는 기본 `full` 세트에 포함됩니다. 스토리지 드라이버는 계속 feature별로 활성화합니다.
 
 | Feature | 포함되는 것 | 설명 |
 |---------|-----------|-------|
-| `full` *(기본)* | router, orm, kv, config, logs, cache, session, security, template | 올인원 |
+| `full` *(기본)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | 올인원 |
 | `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Web 코어: 라우팅 + 컨트롤러 + 필터 체인 |
 | `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + 풀 + 마이그레이션 + 관계 |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | `bee_rust`를 통해 `bee_orm` 백엔드를 전달(`full`에 미포함) |
@@ -65,7 +65,7 @@ curl http://localhost:8080/api/v1/health    # OK
 | `kv` | bee_kv | KV 추상화 |
 | `cache` | bee_cache, bee_config | 캐시 추상화 |
 | `session` | bee_session, bee_cache | 세션 (Memory/Redis 구현됨, Cookie/Database 계획 중) |
-| `config` | bee_config | INI / YAML / ENV + 핫 리로드 |
+| `config` | bee_config | INI + 핫 리로드 |
 | `logs` | bee_logs | 레벨별 로깅 + tracing |
 | `template` | bee_template | tera 템플릿 |
 | `security` | bee_router/security | 27종 공격 탐지 필터 |
@@ -76,7 +76,7 @@ curl http://localhost:8080/api/v1/health    # OK
 최소 구성(ORM과 데이터베이스 드라이버 제외)：
 
 ```toml
-bee_rust = { version = "1.6.2", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.7.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## 서브 크레이트
@@ -102,7 +102,7 @@ bee_rust = { version = "1.6.2", default-features = false, features = ["router", 
 이들은 개별적으로 의존할 수도 있습니다. 예를 들어 Elasticsearch 클라이언트만 쓰는 경우：
 
 ```toml
-bee_search = { version = "1.6.2", features = ["elasticsearch"] }
+bee_search = { version = "1.7.0", features = ["elasticsearch"] }
 ```
 
 ## 지원 데이터베이스

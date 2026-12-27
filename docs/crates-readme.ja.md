@@ -17,7 +17,7 @@ cargo add bee_rust
 
 ```toml
 [dependencies]
-bee_rust = "1.6.2"
+bee_rust = "1.7.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -53,11 +53,11 @@ curl http://localhost:8080/api/v1/health    # OK
 
 ## Feature フラグ
 
-`search`、`graph`、`tsdb` は既定の `full` に**含まれません**。明示的に有効化してください。
+`search`、`graph`、`tsdb` はデフォルトの `full` セットに含まれます。各ストレージドライバーは引き続き feature ごとに有効化します。
 
 | Feature | 読み込まれるもの | 説明 |
 |---------|-----------|-------|
-| `full` *(既定)* | router, orm, kv, config, logs, cache, session, security, template | オールインワン |
+| `full` *(既定)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | オールインワン |
 | `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Web コア：ルーティング + コントローラ + フィルタチェーン |
 | `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + プール + マイグレーション + リレーション |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | `bee_rust` 経由で `bee_orm` バックエンドを転送（`full` には含まれない） |
@@ -65,10 +65,10 @@ curl http://localhost:8080/api/v1/health    # OK
 | `kv` | bee_kv | KV 抽象 |
 | `cache` | bee_cache, bee_config | キャッシュ抽象 |
 | `session` | bee_session, bee_cache | セッション（Memory/Redis 実装済み、Cookie/Database 計画中） |
-| `config` | bee_config | INI / YAML / ENV + ホットリロード |
+| `config` | bee_config | INI + ホットリロード |
 | `logs` | bee_logs | レベル別ログ + tracing |
 | `template` | bee_template | tera テンプレート |
-| `security` | bee_router/security | 27 種の攻撃検知フィルタ |
+| `security` | bee_router/security | 32 種の攻撃検知フィルタ |
 | `search` | bee_search | Elasticsearch / OpenSearch / ClickHouse |
 | `graph` | bee_graph | Neo4j / NebulaGraph / ArangoDB |
 | `tsdb` | bee_tsdb | InfluxDB / Apache IoTDB / QuestDB |
@@ -76,7 +76,7 @@ curl http://localhost:8080/api/v1/health    # OK
 最小構成（ORM もデータベースドライバも不要）：
 
 ```toml
-bee_rust = { version = "1.6.2", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.7.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## サブクレート
@@ -102,7 +102,7 @@ bee_rust = { version = "1.6.2", default-features = false, features = ["router", 
 これらは個別に依存することもできます。たとえば Elasticsearch クライアントだけを使う場合：
 
 ```toml
-bee_search = { version = "1.6.2", features = ["elasticsearch"] }
+bee_search = { version = "1.7.0", features = ["elasticsearch"] }
 ```
 
 ## 対応データベース

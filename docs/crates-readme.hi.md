@@ -17,7 +17,7 @@ cargo add bee_rust
 
 ```toml
 [dependencies]
-bee_rust = "1.6.2"
+bee_rust = "1.7.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -53,11 +53,11 @@ curl http://localhost:8080/api/v1/health    # OK
 
 ## Feature फ़्लैग
 
-`search`, `graph` और `tsdb` डिफ़ॉल्ट `full` में **शामिल नहीं** हैं — इन्हें अलग से सक्रिय करें।
+`search`, `graph` और `tsdb` डिफ़ॉल्ट `full` सेट का हिस्सा हैं; उनके स्टोरेज ड्राइवर अभी भी feature के अनुसार सक्षम होते हैं।
 
 | Feature | क्या जोड़ता है | विवरण |
 |---------|-----------|-------|
-| `full` *(डिफ़ॉल्ट)* | router, orm, kv, config, logs, cache, session, security, template | सब कुछ एक साथ |
+| `full` *(डिफ़ॉल्ट)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | सब कुछ एक साथ |
 | `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Web कोर: राउटिंग + कंट्रोलर + फ़िल्टर चेन |
 | `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + पूल + माइग्रेशन + संबंध |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | `bee_rust` के माध्यम से `bee_orm` बैकएंड अग्रेषित करें (`full` में नहीं) |
@@ -65,10 +65,10 @@ curl http://localhost:8080/api/v1/health    # OK
 | `kv` | bee_kv | KV अमूर्तन |
 | `cache` | bee_cache, bee_config | कैश अमूर्तन |
 | `session` | bee_session, bee_cache | सेशन (Memory/Redis लागू; Cookie/Database योजनाबद्ध) |
-| `config` | bee_config | INI / YAML / ENV + हॉट रीलोड |
+| `config` | bee_config | INI + हॉट रीलोड |
 | `logs` | bee_logs | स्तर-आधारित लॉगिंग + tracing |
 | `template` | bee_template | tera टेम्पलेट |
-| `security` | bee_router/security | 27 प्रकार के आक्रमण-पहचान फ़िल्टर |
+| `security` | bee_router/security | 32 प्रकार के आक्रमण-पहचान फ़िल्टर |
 | `search` | bee_search | Elasticsearch / OpenSearch / ClickHouse |
 | `graph` | bee_graph | Neo4j / NebulaGraph / ArangoDB |
 | `tsdb` | bee_tsdb | InfluxDB / Apache IoTDB / QuestDB |
@@ -76,7 +76,7 @@ curl http://localhost:8080/api/v1/health    # OK
 न्यूनतम कोर (ORM और डेटाबेस ड्राइवर के बिना)：
 
 ```toml
-bee_rust = { version = "1.6.2", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.7.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## सब-क्रेट
@@ -102,7 +102,7 @@ bee_rust = { version = "1.6.2", default-features = false, features = ["router", 
 इन्हें अलग-अलग भी निर्भरता बनाया जा सकता है — जैसे केवल Elasticsearch क्लाइंट：
 
 ```toml
-bee_search = { version = "1.6.2", features = ["elasticsearch"] }
+bee_search = { version = "1.7.0", features = ["elasticsearch"] }
 ```
 
 ## समर्थित डेटाबेस

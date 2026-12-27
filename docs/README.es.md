@@ -87,7 +87,7 @@ bee_kv/             # Abstracción unificada KV/Cache — Redis / Memcached
 bee_search/         # Motor de búsqueda/análisis — Elasticsearch + OpenSearch + ClickHouse
 bee_graph/          # Base de datos de grafos — Neo4j + NebulaGraph + ArangoDB
 bee_tsdb/           # Base de datos de series temporales — InfluxDB + Apache IoTDB + QuestDB
-bee_config/         # Gestión de configuración — INI/YAML/ENV + recarga en caliente
+bee_config/         # Gestión de configuración — INI + recarga en caliente
 bee_cache/          # Abstracción de caché — Memory / Redis / Memcache
 bee_session/        # Sesión — backends Memory, Redis (implementado) / Cookie, Database (planificado)
 bee_logs/           # Registros — logs multinivel + integración con tracing
@@ -117,7 +117,7 @@ bee_cli/            # CLI — andamiaje/generación de código/ejecución en des
   │  - param extract      │  │                 │  │                       │
   ├────────────────────────┤  ├────────────────┤  ├───────────────────────┤
   │ bee_template           │  │ bee_config     │  │ bee_logs              │
-  │  - template render     │  │  - INI/YAML/ENV│  │  - multi-level log    │
+  │  - template render     │  │  - INI         │  │  - multi-level log    │
   │  - HTML/JSON           │  │  - hot reload   │  │  - tracing integrate  │
   ├────────────────────────┤  ├────────────────┤  └───────────────────────┘
   │ bee_session            │  │ bee_cache      │
@@ -191,15 +191,15 @@ Controladores MVC: el trait `Controller` + `Context`, con soporte para namespace
 
 - Salida de respuestas: `ctx.json()` / `ctx.text()` / `ctx.html()`
 - Redirección / interrupción: `ctx.redirect()` / `ctx.abort()`
-- Sesión y parámetros: `ctx.session` / `ctx.params`
+- Sesión y parámetros: `ctx.session` / `ctx.session_mut()`
 - Presupuesto de latencia (opcional): `Router::latency(LatencyConfig::new(cache))` otorga a GET/HEAD un presupuesto total predeterminado de 6 ms (4 ms de manejador + 2 ms de reserva para el fallback de caché); las respuestas públicas se almacenan en caché y se reproducen al agotarse el tiempo con `X-Bee-Cache: stale`, o la petición devuelve 504. Las escrituras conservan el tiempo de espera de 30 s; `LatencyStats` expone P50/P99.
 
 ### Detección de seguridad (feature `security`)
 
-Un filtro de detección de ataques basado en [security-rust](https://crates.io/crates/security-rust) que cubre 27 tipos de ataques, como XSS, inyección SQL, inyección de comandos y SSRF; se activa con una sola línea:
+Un filtro de detección de ataques basado en [security-rust](https://crates.io/crates/security-rust) que cubre 32 tipos de ataques, como XSS, inyección SQL, inyección de comandos y SSRF; se activa con una sola línea:
 
 ```rust
-let security = SecurityFilter::new();  // Los 27 detectores activados
+let security = SecurityFilter::new();  // Los 32 detectores activados
 ```
 
 ### ORM (bee_orm)
@@ -208,7 +208,7 @@ La macro derivada `#[derive(Model)]` (con `#[bee(table / column / pk / auto / ig
 
 ### Gestión de configuración (bee_config)
 
-La macro derivada `#[derive(Config)]`, con soporte para cargar INI / YAML / ENV y recarga en caliente.
+La macro derivada `#[derive(Config)]`, con soporte para cargar INI y recarga en caliente.
 
 ### Motores de almacenamiento
 
@@ -265,7 +265,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.6.2", features = ["full"] }
+bee_rust = { version = "1.7.0", features = ["full"] }
 ```
 
 ## Notas técnicas
@@ -314,23 +314,23 @@ bee_rust = { version = "1.6.2", features = ["full"] }
 
 ### Cobertura de tests
 
-Los 475 tests del repositorio pasan:
+Los 492 tests del repositorio pasan:
 
 | Crate | N.º de tests |
 |-------|--------|
-| bee_config | 8 |
-| bee_cache | 27 |
+| bee_config | 10 |
+| bee_cache | 28 |
 | bee_template | 2 |
 | bee_logs | 3 |
-| bee_kv | 46 |
-| bee_search | 21 |
-| bee_graph | 19 |
-| bee_tsdb | 19 |
-| bee_orm | 211 |
-| bee_orm_macro | 26 |
-| bee_session | 2 |
-| bee_router | 61 |
-| bee_cli | 30 |
+| bee_kv | 37 |
+| bee_search | 23 |
+| bee_graph | 21 |
+| bee_tsdb | 21 |
+| bee_orm | 221 |
+| bee_orm_macro | 27 |
+| bee_session | 3 |
+| bee_router | 65 |
+| bee_cli | 31 |
 
 ## Apoya el proyecto
 

@@ -27,6 +27,29 @@ impl Controller for UserController {
 }
 ```
 
+### ルーターへのコントローラーマウント
+
+`Router::context(ContextConfig::new(cache, templates))` でパイプライン資源を与え、`ns.controller(path, ctrl)` でコントローラーをマウント（全 HTTP メソッド）すると、Session 復元、フィルター、`prepare` / `handle` / `finish`、Session 保存 / `Set-Cookie` が実行されます。`ContextConfig` は TTL・フィルター・`CookieOptions`（`Secure` / `SameSite` / `Path`）を持ちます。
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::MemoryCache;
+use bee_template::TemplateEngine;
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let templates = Arc::new(TemplateEngine::new(std::path::Path::new("templates"))?);
+let config = ContextConfig::new(cache, templates)
+    .ttl(Duration::from_secs(3600))
+    .filter(SecurityFilter::new())
+    .cookie_options(CookieOptions { path: "/".into(), same_site: SameSite::Lax, secure: true });
+let app = Router::new()
+    .context(config)
+    .ns("/api/v1", |ns| ns.controller("/users", UserController))
+    .build();
+```
+
+
 ### ルートの登録
 
 ```rust
@@ -86,7 +109,6 @@ let app = Router::new()
 - `ctx.redirect()` — リダイレクト
 - `ctx.abort()` — リクエストの中断
 - `ctx.session` — セッションへのアクセス
-- `ctx.params` — パスパラメータ
 
 ### レイテンシ予算とキャッシュフォールバック
 
@@ -121,12 +143,12 @@ async fn feed() -> impl IntoResponse {
 
 ## セキュリティ検知（`security` feature）
 
-[security-rust](https://crates.io/crates/security-rust) に基づく攻撃検知フィルタ。XSS、SQL インジェクション、コマンドインジェクション、SSRF など 27 種類の攻撃タイプをカバーします：
+[security-rust](https://crates.io/crates/security-rust) に基づく攻撃検知フィルタ。XSS、SQL インジェクション、コマンドインジェクション、SSRF など 32 種類の攻撃タイプをカバーします：
 
 ```rust
 use bee_rust::prelude::*;
 
-let security = SecurityFilter::new();  // 27 個の検出器をすべて有効化
+let security = SecurityFilter::new();  // 32 個の検出器をすべて有効化
 ```
 
 `Cargo.toml` で有効化：
@@ -220,6 +242,10 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
 > 書き込みは 2 形態：`insert()` は影響行数（`u64`）を返し、`create()` は挿入して行を読み直し、`auto` 主キー / 既定値が入ったインスタンスを返します（読み直せない場合は `NotFound`）——主キーが必要な場面は `create()` を（下の m2m 例）。
 
 > マイグレーションが利用可能に：`bee_orm::migrate`（`create_table` / `add_missing_columns` / `sync`）が方言ごとの DDL を生成——テーブル作成と不足カラムの追加のみで、削除・変更は行いません。リレーション読み取りは `belongs_to`、has_many（`children*`）、many-to-many（`m2m`）に対応。`#[bee(fk = …)]` は外部キー DDL を生成します：postgres と sqlite（bundled ビルド）は強制、mysql はテーブルレベルの外部キーを opt-in で有効化できます（下記）。
+>
+> インデックス: `#[bee(index)]` / `#[bee(unique)]` が `Model::indexes()` の `IndexDef` を生成し、`create_table` / `sync` / `add_missing_columns` が `{table}_{column}_idx` / `_uniq` を作成（SQLite/Postgres `IF NOT EXISTS`、MySQL `information_schema.statistics`）。
+>
+> 安全性: `order_by` は `column [ASC|DESC]` を検証；`filter_contains` は `%`/`_`/`!` をエスケープ（`ESCAPE '!'`）；実行 SQL は `LIMIT`/`OFFSET` をパラメータ化；SQLite は `busy_timeout=5s` + WAL；Postgres は未対応型/デコード失敗を `QueryError` に。
 
 ### 多対多（`m2m`）
 
@@ -362,8 +388,10 @@ let rows = db.query("SELECT ...", &[]).await?;
 ## 設定管理（bee_config）
 
 ```rust
-#[derive(Config)]
-#[config(file = "conf/app.conf")]
+use bee_config::{Config, ConfigSource};
+
+#[derive(serde::Deserialize, Config)]
+#[config(crate = "bee_rust::bee_config")]  // omit if bee_config is a direct dependency
 struct AppConfig {
     app_name: String,
     http_port: u16,
@@ -372,6 +400,8 @@ struct AppConfig {
 
 let cfg = AppConfig::load("conf/app.conf")?;
 ```
+
+> INI 読み込みは `[default]` を読み、`BEE_RUNMODE` または `[default]` の `runmode` が選ぶセクション（`[dev]` / `[prod]`）で上書きします；`#[config(crate = "…")]` で再エクスポート経由のパスを解決できます。
 
 ## ストレージエンジン
 
@@ -424,15 +454,20 @@ use bee_search::SearchEngine;
 use bee_search::elasticsearch::Elasticsearch;   // feature `elasticsearch` が必要
 let engine = Elasticsearch::new("http://localhost:9200");   // 同期コンストラクタ（`?` 不要）
 let result = engine.search("my_index", serde_json::json!({"query": {"match_all": {}}})).await?;
+let page = engine.search_scroll("my_index", serde_json::json!({"query": {"match_all": {}}}), "5m").await?;
+if let Some(scroll_id) = page.scroll_id {
+    let next = engine.scroll(scroll_id).await?;
+}
 ```
 
-> ほかのドライバも同じ書き方で、いずれも opt-in です：`opensearch`, `clickhouse`（同名 feature）。
+> ほかのドライバも同じ書き方で、いずれも opt-in です：`opensearch`, `clickhouse`（同名 feature）。 `search_scroll` / `scroll` は Elasticsearch / OpenSearch で利用可能；ClickHouse にスクロールカーソルはありません。
 
 **グラフデータベース（実装済み、opt-in）：**
 ```rust
 use bee_graph::{GraphDB, Vertex};
 use bee_graph::neo4j::Neo4j;   // feature `neo4j` が必要
-let db = Neo4j::new("http://localhost:7474");   // 同期コンストラクタ（`?` 不要）
+let db = Neo4j::new("http://localhost:7474")
+    .with_basic_auth("neo4j", "password");   // 同期コンストラクタ（`?` 不要）
 let v = db.add_vertex(Vertex {
     id: "p1".into(),
     label: "Person".into(),
@@ -440,13 +475,14 @@ let v = db.add_vertex(Vertex {
 }).await?;
 ```
 
-> ほかのドライバも同じ書き方で、いずれも opt-in です：`nebulagraph`, `arangodb`（同名 feature）。
+> ほかのドライバも同じ書き方で、いずれも opt-in です：`nebulagraph`, `arangodb`（同名 feature）。 Neo4j / ArangoDB は認証サーバー向けに `.with_basic_auth(user, pass)` をサポートします。
 
 **時系列データベース（実装済み、opt-in）：**
 ```rust
 use bee_tsdb::{Point, TimeSeriesDB};
 use bee_tsdb::influxdb::InfluxDB;   // feature `influxdb` が必要
-let tsdb = InfluxDB::new("http://localhost:8086");   // 同期コンストラクタ（`?` 不要）
+let tsdb = InfluxDB::new("http://localhost:8086")
+    .with_token("my-api-token");   // 同期コンストラクタ（`?` 不要）
 tsdb.write_point(Point {
     measurement: "cpu".into(),
     tags: [("host".to_string(), "srv1".to_string())].into_iter().collect(),
@@ -455,7 +491,7 @@ tsdb.write_point(Point {
 }).await?;
 ```
 
-> ほかのドライバも同じ書き方で、いずれも opt-in です：`iotdb`, `questdb`（同名 feature）。
+> ほかのドライバも同じ書き方で、いずれも opt-in です：`iotdb`, `questdb`（同名 feature）。 `InfluxDB` は `.with_token(token)` で v2 API トークンを送信；QuestDB `write_batch` はバッチ内の measurement/列集合の一致を要求します（不一致は `WriteError`）。
 
 ## Session
 

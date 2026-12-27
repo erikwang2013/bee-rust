@@ -17,7 +17,7 @@ cargo add bee_rust
 
 ```toml
 [dependencies]
-bee_rust = "1.6.2"
+bee_rust = "1.7.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -53,11 +53,11 @@ curl http://localhost:8080/api/v1/health    # OK
 
 ## Feature-флаги
 
-`search`, `graph` и `tsdb` **не входят** в `full` по умолчанию — включайте их явно.
+`search`, `graph` и `tsdb` входят в стандартный набор `full`; их драйверы хранилищ по-прежнему включаются отдельными feature.
 
 | Feature | Что подключает | Описание |
 |---------|-----------|-------|
-| `full` *(по умолчанию)* | router, orm, kv, config, logs, cache, session, security, template | всё сразу |
+| `full` *(по умолчанию)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | всё сразу |
 | `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Ядро Web: маршрутизация + контроллеры + цепочка фильтров |
 | `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + пул + миграции + связи |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | проброс бэкенда `bee_orm` через `bee_rust` (не в `full`) |
@@ -65,10 +65,10 @@ curl http://localhost:8080/api/v1/health    # OK
 | `kv` | bee_kv | Абстракция KV |
 | `cache` | bee_cache, bee_config | Абстракция кэша |
 | `session` | bee_session, bee_cache | Сессии (Memory/Redis реализовано; Cookie/Database в планах) |
-| `config` | bee_config | INI / YAML / ENV + горячая перезагрузка |
+| `config` | bee_config | INI + горячая перезагрузка |
 | `logs` | bee_logs | Уровневое логирование + tracing |
 | `template` | bee_template | Шаблоны tera |
-| `security` | bee_router/security | 27 фильтров обнаружения атак |
+| `security` | bee_router/security | 32 фильтров обнаружения атак |
 | `search` | bee_search | Elasticsearch / OpenSearch / ClickHouse |
 | `graph` | bee_graph | Neo4j / NebulaGraph / ArangoDB |
 | `tsdb` | bee_tsdb | InfluxDB / Apache IoTDB / QuestDB |
@@ -76,7 +76,7 @@ curl http://localhost:8080/api/v1/health    # OK
 Минимальное ядро (без ORM и драйверов БД)：
 
 ```toml
-bee_rust = { version = "1.6.2", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.7.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## Подкрейты
@@ -102,7 +102,7 @@ bee_rust = { version = "1.6.2", default-features = false, features = ["router", 
 Их можно подключать и по отдельности — например, только клиент Elasticsearch：
 
 ```toml
-bee_search = { version = "1.6.2", features = ["elasticsearch"] }
+bee_search = { version = "1.7.0", features = ["elasticsearch"] }
 ```
 
 ## Поддерживаемые базы данных

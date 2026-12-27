@@ -27,6 +27,32 @@ impl Controller for UserController {
 }
 ```
 
+### 控制器路由注册
+
+控制器通过 `Router::context(ContextConfig::new(cache, templates))` 取得 Session 缓存与模板引擎，再用 `ns.controller(path, ctrl)` 挂载（所有 HTTP 方法），每个请求执行完整 `dispatch` 管线（Session 恢复 → Filter `before` → `prepare` → `handle` → Filter `after` → `finish` → Session 保存与 `Set-Cookie`）：
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::MemoryCache;
+use bee_template::TemplateEngine;
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let templates = Arc::new(TemplateEngine::new(std::path::Path::new("templates"))?);
+let config = ContextConfig::new(cache, templates)
+    .ttl(Duration::from_secs(3600))
+    .filter(SecurityFilter::new())          // 可选：按注册顺序执行
+    .cookie_options(CookieOptions {          // 可选：HTTPS 部署加 Secure
+        path: "/".into(),
+        same_site: SameSite::Lax,
+        secure: true,
+    });
+let app = Router::new()
+    .context(config)
+    .ns("/api/v1", |ns| ns.controller("/users", UserController))
+    .build();
+```
+
 ### 路由注册
 
 ```rust
@@ -85,8 +111,8 @@ let app = Router::new()
 - `ctx.json()` / `ctx.text()` / `ctx.html()` — 响应输出
 - `ctx.redirect()` — 重定向
 - `ctx.abort()` — 中断请求
-- `ctx.session` — 会话访问
-- `ctx.params` — 路径参数
+- `ctx.session` / `ctx.session_mut()` — 会话访问
+- `ctx.set_header()` — 设置响应头（名称与值均校验）
 
 ### 延迟预算与缓存降级
 
@@ -121,12 +147,12 @@ async fn feed() -> impl IntoResponse {
 
 ## 安全检测（`security` feature）
 
-基于 [security-rust](https://crates.io/crates/security-rust) 的攻击检测过滤器，覆盖 XSS、SQL 注入、命令注入、SSRF 等 27 种攻击类型：
+基于 [security-rust](https://crates.io/crates/security-rust) 的攻击检测过滤器，覆盖 XSS、SQL 注入、命令注入、SSRF 等 32 种攻击类型：
 
 ```rust
 use bee_rust::prelude::*;
 
-let security = SecurityFilter::new();  // 27 个检测器全开
+let security = SecurityFilter::new();  // 32 个检测器全开
 ```
 
 在 `Cargo.toml` 中启用：
@@ -220,6 +246,10 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
 > 写入两式：`insert()` 返回受影响行数（`u64`）；`create()` 插入并回读，返回填充了 auto 主键 / 默认值的实例（读不回时报 `NotFound`）——需要主键时直接用 `create()`（见下方 m2m 示例）。
 
 > 迁移可用：`bee_orm::migrate`（`create_table` / `add_missing_columns` / `sync`）按方言生成 DDL，只建表与补列，绝不删改。关系读取覆盖 `belongs_to`、has_many（`children*`）与多对多（`m2m`）；`#[bee(fk = …)]` 生成 FK DDL：postgres 与 sqlite（bundled 构建）强制外键，mysql 可用表级外键 opt-in 开启（见下）。
+>
+> 索引与唯一约束：字段上加 `#[bee(index)]` / `#[bee(unique)]`，派生宏通过 `Model::indexes()` 输出 `IndexDef`，`create_table` / `sync` / `add_missing_columns` 创建 `{table}_{column}_idx` / `_uniq`（SQLite / Postgres 用 `IF NOT EXISTS`，MySQL 查 `information_schema.statistics`；后补的列在同一次迁移中建索引）。
+>
+> 查询与读取安全：`order_by` 只接受 `column [ASC|DESC]` 列表（非法子句在执行时返回 `InvalidField`）；`filter_contains` 会转义 `%` / `_` / `!` 并使用 `ESCAPE '!'`；执行 SQL 中 `LIMIT` / `OFFSET` 绑定为参数（调试用的 `to_sql()` 仍输出字面量）。SQLite 文件库每连接设置 5s `busy_timeout` 与 WAL；Postgres 遇到不支持的列类型（数组、`uuid` 等）或解码失败会返回 `QueryError`，不再静默读成 `NULL`。
 
 ### 多对多（`m2m`）
 
@@ -362,8 +392,10 @@ let rows = db.query("SELECT ...", &[]).await?;
 ## 配置管理（bee_config）
 
 ```rust
-#[derive(Config)]
-#[config(file = "conf/app.conf")]
+use bee_config::{Config, ConfigSource};
+
+#[derive(serde::Deserialize, Config)]
+#[config(crate = "bee_rust::bee_config")]  // 只依赖 bee_rust 时的写法；直接依赖 bee_config 可省略
 struct AppConfig {
     app_name: String,
     http_port: u16,
@@ -372,6 +404,8 @@ struct AppConfig {
 
 let cfg = AppConfig::load("conf/app.conf")?;
 ```
+
+> 加载 INI：读取 `[default]` 段（或没有段头的顶层键）；`BEE_RUNMODE` 环境变量优先，否则取 `[default]` 里的 `runmode` 值，命中的 `[dev]` / `[prod]` 等同名段覆盖 `[default]` 的同名键。`reload()` / `watch()` 支持热更新。
 
 ## 存储引擎
 
@@ -424,15 +458,22 @@ use bee_search::SearchEngine;
 use bee_search::elasticsearch::Elasticsearch;   // 需启用 feature `elasticsearch`
 let engine = Elasticsearch::new("http://localhost:9200");   // 同步构造（无 `?`）
 let result = engine.search("my_index", serde_json::json!({"query": {"match_all": {}}})).await?;
+
+// 滚动分页：返回带 scroll_id 的结果，再用 scroll() 翻页
+let page = engine.search_scroll("my_index", serde_json::json!({"query": {"match_all": {}}}), "5m").await?;
+if let Some(scroll_id) = page.scroll_id {
+    let next = engine.scroll(scroll_id).await?;
+}
 ```
 
-> 其余驱动写法相同，均须按需启用：`opensearch`, `clickhouse`（feature 同名）。
+> 其余驱动写法相同，均须按需启用：`opensearch`, `clickhouse`（feature 同名）。`search_scroll` / `scroll` 适用于 Elasticsearch 与 OpenSearch；ClickHouse 无滚动游标。
 
 **图数据库（已实现，opt-in）：**
 ```rust
 use bee_graph::{GraphDB, Vertex};
 use bee_graph::neo4j::Neo4j;   // 需启用 feature `neo4j`
-let db = Neo4j::new("http://localhost:7474");   // 同步构造（无 `?`）
+let db = Neo4j::new("http://localhost:7474")   // 同步构造（无 `?`）
+    .with_basic_auth("neo4j", "password");      // 标准认证服务器；ArangoDB 同名方法
 let v = db.add_vertex(Vertex {
     id: "p1".into(),
     label: "Person".into(),
@@ -446,7 +487,8 @@ let v = db.add_vertex(Vertex {
 ```rust
 use bee_tsdb::{Point, TimeSeriesDB};
 use bee_tsdb::influxdb::InfluxDB;   // 需启用 feature `influxdb`
-let tsdb = InfluxDB::new("http://localhost:8086");   // 同步构造（无 `?`）
+let tsdb = InfluxDB::new("http://localhost:8086")   // 同步构造（无 `?`）
+    .with_token("my-api-token");                    // InfluxDB v2 API Token
 tsdb.write_point(Point {
     measurement: "cpu".into(),
     tags: [("host".to_string(), "srv1".to_string())].into_iter().collect(),
@@ -455,7 +497,7 @@ tsdb.write_point(Point {
 }).await?;
 ```
 
-> 其余驱动写法相同，均须按需启用：`iotdb`, `questdb`（feature 同名）。
+> 其余驱动写法相同，均须按需启用：`iotdb`, `questdb`（feature 同名）。QuestDB `write_batch` 要求批次内 measurement 与列集合一致，不一致时返回 `WriteError`。
 
 ## Session
 

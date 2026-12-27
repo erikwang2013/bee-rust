@@ -4,6 +4,25 @@
 
 > Pemberian versi: selama proyek masih 1.x, rilis minor dapat memuat perubahan yang memutus API; pin versi persis jika Anda melakukan match `OrmError` secara menyeluruh. Lihat 1.3.0 dan 1.6.0.
 
+## [1.7.0] — 2026-12-27
+
+### Ditambahkan
+- `bee_router`: pipeline MVC kini dapat dipasang di router — `Router::context(ContextConfig::new(cache, templates))` + `ns.controller(path, ctrl)` menjalankan pemulihan sesi, filter, `prepare` / `handle` / `finish`, serta simpan sesi / `Set-Cookie` untuk semua metode HTTP. `ContextConfig` membawa TTL, filter, dan `CookieOptions` (`Secure` / `SameSite` / `Path`).
+- `bee_orm`: `#[bee(index)]` / `#[bee(unique)]` menghasilkan metadata `IndexDef` lewat `Model::indexes()`; `migrate` membuat indeks `{table}_{column}_idx` / `_uniq` (SQLite/Postgres `IF NOT EXISTS`, MySQL lewat `information_schema.statistics`).
+- `bee_config`: pemuatan INI menimpa dengan seksi runmode (`BEE_RUNMODE` atau kunci `runmode` di `[default]` memilih `[dev]` / `[prod]`); `#[config(crate = "…")]`; kode hasil memakai `serde_json` yang diekspor ulang.
+- `bee_search`: `search_scroll` dan `SearchResult::scroll_id` untuk kursor Elasticsearch/OpenSearch; `InfluxDB::with_token`, `Neo4j::with_basic_auth`, `ArangoDB::with_basic_auth` untuk server terautentikasi.
+- `bee_rust`: penerusan feature tiap backend (`kv-*`, `cache-*`, `search-*`, `graph-*`, `tsdb-*`); `full` kini mencakup crate `search`, `graph`, dan `tsdb`.
+
+### Keamanan
+- `bee_session`: kunci sesi diberi namespace (`bee:sess:{id}`); `bee_router`: `is_safe_redirect_url` menolak backslash dan menutup bypass `/\evil.com`.
+- `bee_orm`: `order_by` memvalidasi `column [ASC|DESC]`, `filter_contains` meng-escape `%`/`_`/`!` (`ESCAPE '!'`), Postgres mengembalikan `QueryError` untuk tipe tak didukung/decode gagal alih-alih `NULL`; ClickHouse meng-escape identifier dengan backtick.
+
+### Diubah
+- Cookie sesi kedaluwarsa tidak lagi menyimpan sesi kosong; `MemoryCache` membersihkan entri kedaluwarsa setiap 256 penulisan; pool SQLite file memasang `busy_timeout=5s` + WAL; `QuerySet` mengikat `LIMIT`/`OFFSET` sebagai parameter; QuestDB `write_batch` menolak skema campuran; kunci cache respons latency menjadi 128 bit; `bee_cli run --watch` mematikan seluruh process group; logika koneksi Redis/Memcache bersama ada di `bee_cache::shared` (dipakai `bee_kv`).
+
+### Batasan
+- `SearchResult` mendapat field `scroll_id`; tipe Postgres tak didukung (array, `uuid`, …) kini error; `full` mencakup crate search/graph/tsdb tetapi driver tetap opt-in; config hanya membaca INI (tanpa YAML/ENV/toml).
+
 ## [1.6.2] — 2026-11-04
 
 ### Keamanan

@@ -4,6 +4,25 @@
 
 > সংস্করণায়ন: প্রকল্পটি 1.x থাকা অবস্থায়, মাইনর রিলিজে API-ভাঙা পরিবর্তন থাকতে পারে; আপনি যদি `OrmError` সম্পূর্ণভাবে match করেন তবে নির্দিষ্ট সংস্করণ পিন করুন। 1.3.0 এবং 1.6.0 দেখুন।
 
+## [1.7.0] — 2026-12-27
+
+### যা যোগ হয়েছে
+- `bee_router`: MVC পাইপলাইন এখন রাউটারে মাউন্ট করা যায় — `Router::context(ContextConfig::new(cache, templates))` + `ns.controller(path, ctrl)` প্রতিটি HTTP মেথডে Session পুনরুদ্ধার, ফিল্টার, `prepare` / `handle` / `finish` এবং Session সংরক্ষণ / `Set-Cookie` চালায়। `ContextConfig`-এ TTL, ফিল্টার ও `CookieOptions` (`Secure` / `SameSite` / `Path`) থাকে।
+- `bee_orm`: `#[bee(index)]` / `#[bee(unique)]` `Model::indexes()`-এর মাধ্যমে `IndexDef` মেটাডাটা দেয়; `migrate` `{table}_{column}_idx` / `_uniq` ইনডেক্স তৈরি করে (SQLite/Postgres `IF NOT EXISTS`, MySQL `information_schema.statistics`)।
+- `bee_config`: INI লোডিং runmode সেকশন দিয়ে ওভাররাইড করে (`BEE_RUNMODE` বা `[default]`-এর `runmode` কী `[dev]` / `[prod]` বেছে নেয়); `#[config(crate = "…")]`; জেনারেট করা কোড পুনঃরপ্তানি করা `serde_json` ব্যবহার করে।
+- `bee_search`: `search_scroll` ও `SearchResult::scroll_id` দিয়ে Elasticsearch/OpenSearch কার্সর; `InfluxDB::with_token`, `Neo4j::with_basic_auth`, `ArangoDB::with_basic_auth` প্রমাণীকৃত সার্ভারের জন্য।
+- `bee_rust`: প্রতিটি স্টোরেজ ব্যাকএন্ডের feature পাস-থ্রু (`kv-*`, `cache-*`, `search-*`, `graph-*`, `tsdb-*`); `full`-এ এখন `search`, `graph`, `tsdb` crate অন্তর্ভুক্ত।
+
+### নিরাপত্তা
+- `bee_session`: Session ক্যাশ কী-তে নেমস্পেস (`bee:sess:{id}`); `bee_router`: `is_safe_redirect_url` ব্যাকস্ল্যাশ প্রত্যাখ্যান করে `/\evil.com` ওপেন রিডাইরেক্ট বন্ধ করে।
+- `bee_orm`: `order_by` `column [ASC|DESC]` যাচাই করে, `filter_contains` `%`/`_`/`!` এস্কেপ করে (`ESCAPE '!'`), Postgres অসমর্থিত টাইপ/ডিকোড ব্যর্থতায় `NULL`-এর বদলে `QueryError` দেয়; ClickHouse ব্যাকটিক এস্কেপ করে।
+
+### যা পরিবর্তন করা হয়েছে
+- পুরোনো Session কুকি আর খালি Session সংরক্ষণ করে না; `MemoryCache` প্রতি 256 লেখায় মেয়াদোত্তীর্ণ এন্ট্রি পরিষ্কার করে; SQLite ফাইল পুল `busy_timeout=5s` + WAL সেট করে; `QuerySet` এক্সিকিউশন SQL-এ `LIMIT`/`OFFSET` প্যারামিটার হিসেবে বাইন্ড করে; QuestDB `write_batch` মিশ্র স্কিমা প্রত্যাখ্যান করে; latency রেসপন্স ক্যাশ কী 128-বিট; `bee_cli run --watch` পুরো প্রসেস গ্রুপ বন্ধ করে; শেয়ার্ড Redis/Memcache সংযোগ কোড `bee_cache::shared`-এ (যা `bee_kv` পুনঃব্যবহার করে)।
+
+### সীমাবদ্ধতা
+- `SearchResult`-এ `scroll_id` ফিল্ড যোগ হয়েছে; Postgres-এর অসমর্থিত টাইপ (array, `uuid`, …) এখন ত্রুটি দেয়; `full`-এ search/graph/tsdb crate আছে তবে ড্রাইভার opt-in; কনফিগ শুধু INI পড়ে (YAML/ENV/toml নয়)।
+
 ## [1.6.2] — 2026-11-04
 
 ### নিরাপত্তা

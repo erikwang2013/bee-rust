@@ -1,12 +1,68 @@
 // Copyright (c) 2026 erik <erik@erik.xyz> — https://erik.xyz
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router as AxumRouter;
 use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
 use axum::routing::MethodRouter;
+use bee_cache::Cache;
+use bee_session::Session;
+use bee_template::TemplateEngine;
 
+use crate::context::CookieOptions;
 use crate::latency::{LatencyConfig, middleware as latency_middleware};
+use crate::{Context, Controller, Filter};
+
+/// Shared request-pipeline resources for [`RouteGroup::controller`]: the
+/// session cache and TTL, template engine, optional filter chain and session
+/// cookie attributes. Register it with [`Router::context`].
+#[derive(Clone)]
+pub struct ContextConfig {
+    cache: Arc<dyn Cache>,
+    ttl: Duration,
+    templates: Arc<TemplateEngine>,
+    filters: Vec<Arc<dyn Filter>>,
+    cookie_options: CookieOptions,
+}
+
+impl ContextConfig {
+    /// Session TTL defaults to one hour; cookie attributes default to
+    /// [`CookieOptions::default`].
+    pub fn new(cache: Arc<dyn Cache>, templates: Arc<TemplateEngine>) -> Self {
+        Self {
+            cache,
+            ttl: Duration::from_secs(3600),
+            templates,
+            filters: Vec::new(),
+            cookie_options: CookieOptions::default(),
+        }
+    }
+
+    /// Session TTL written to the cache and refreshed on every access.
+    pub fn ttl(mut self, ttl: Duration) -> Self {
+        self.ttl = ttl;
+        self
+    }
+
+    /// Append a [`Filter`] to the controller pipeline (run in registration order).
+    pub fn filter(mut self, filter: impl Filter + 'static) -> Self {
+        self.filters.push(Arc::new(filter));
+        self
+    }
+
+    /// Append a shared [`Filter`] to the controller pipeline.
+    pub fn filter_arc(mut self, filter: Arc<dyn Filter>) -> Self {
+        self.filters.push(filter);
+        self
+    }
+
+    /// Attributes written on the session `Set-Cookie` header.
+    pub fn cookie_options(mut self, options: CookieOptions) -> Self {
+        self.cookie_options = options;
+        self
+    }
+}
 
 /// A declarative router that collects named routes and builds an
 /// [`axum::Router`]. Routes are organised into [`RouteGroup`]s via
@@ -18,18 +74,31 @@ use crate::latency::{LatencyConfig, middleware as latency_middleware};
 pub struct Router<S = ()> {
     routes: Vec<(String, MethodRouter<S>)>,
     latency: Option<LatencyConfig>,
+    context: Option<Arc<ContextConfig>>,
 }
 
 impl<S> Router<S> {
     pub fn new() -> Self {
-        Self { routes: Vec::new(), latency: None }
+        Self { routes: Vec::new(), latency: None, context: None }
+    }
+
+    /// Enable [`RouteGroup::controller`] routes: supplies the session cache,
+    /// template engine, filters and cookie options the [`Context`] pipeline
+    /// uses. Required before registering any controller.
+    pub fn context(mut self, config: ContextConfig) -> Self {
+        self.context = Some(Arc::new(config));
+        self
     }
 
     pub fn ns<F>(mut self, prefix: &str, f: F) -> Self
     where
         F: FnOnce(RouteGroup<S>) -> RouteGroup<S>,
     {
-        let group = RouteGroup::new(prefix.to_string());
+        let group = RouteGroup {
+            prefix: prefix.to_string(),
+            routes: Vec::new(),
+            context: self.context.clone(),
+        };
         let group = f(group);
         self.routes.extend(group.routes);
         self
@@ -108,15 +177,63 @@ impl<S> Default for Router<S> {
 }
 
 /// A grouping of routes sharing a common URL prefix, created via
-/// [`Router::ns`]. Supports get, post, put, and delete.
+/// [`Router::ns`]. Supports get, post, put, and delete, plus [`controller`]
+/// for the [`Context`] pipeline.
+///
+/// [`controller`]: RouteGroup::controller
 pub struct RouteGroup<S = ()> {
     prefix: String,
     routes: Vec<(String, MethodRouter<S>)>,
+    context: Option<Arc<ContextConfig>>,
 }
 
 impl<S> RouteGroup<S> {
     pub fn new(prefix: String) -> Self {
-        Self { prefix, routes: Vec::new() }
+        Self { prefix, routes: Vec::new(), context: None }
+    }
+
+    /// Register a [`Controller`] for every HTTP method at `path`. Each request
+    /// runs the full [`Context::dispatch`] pipeline: session restore, filters,
+    /// `prepare` / `handle` / `finish`, then session persist and `Set-Cookie`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the router was built without [`Router::context`].
+    pub fn controller(mut self, path: &str, controller: impl Controller) -> Self
+    where
+        S: Clone + Send + Sync + 'static,
+    {
+        let config = self
+            .context
+            .clone()
+            .expect("Router::context(ContextConfig) must be set before registering a controller");
+        let controller: Arc<dyn Controller> = Arc::new(controller);
+        let handler = move |request: axum::extract::Request| {
+            let config = Arc::clone(&config);
+            let controller = Arc::clone(&controller);
+            async move {
+                let mut ctx = Context::new(
+                    request,
+                    Session::new(Arc::clone(&config.cache), config.ttl),
+                    Arc::clone(&config.templates),
+                )
+                .with_cookie_options(config.cookie_options.clone());
+                let filters: Vec<&dyn Filter> = config.filters.iter().map(|f| f.as_ref()).collect();
+                match ctx
+                    .dispatch(Arc::clone(&config.cache), config.ttl, &filters, controller.as_ref())
+                    .await
+                {
+                    Ok(()) => ctx.into_response(),
+                    Err(_) => {
+                        (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "internal server error")
+                            .into_response()
+                    }
+                }
+            }
+        };
+        let full = format!("{}{}", self.prefix, path);
+        self.routes.push((full, axum::routing::any(handler)));
+        self
     }
 
     pub fn get<H, T>(mut self, path: &str, handler: H) -> Self

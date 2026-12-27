@@ -1,7 +1,32 @@
 /* Bee Rust site — curated release history (source: docs/CHANGELOG.zh.md + CHANGELOG.md) */
 window.BeeChangelog = [
   {
-    version: '1.6.2', date: '2026-11-04', tag: 'latest',
+    version: '1.7.0', date: '2026-12-27', tag: 'latest',
+    zh: {
+      title: 'MVC 管线接通与安全审计加固',
+      summary: 'Controller/Session/Filter 管线接入路由，ORM 支持索引与唯一约束，SQLite 启用 WAL 与 busy_timeout，会话键隔离、开放重定向封堵、HTTP 驱动认证与共享 Redis/Memcache 连接层。',
+      items: [
+        'bee_router：Router::context(ContextConfig) + ns.controller 挂载控制器，运行完整 Session / Filter / dispatch 管线；新增 CookieOptions（Secure / SameSite / Path）与 Context::with_cookie_options。',
+        'bee_orm：#[bee(index)] / #[bee(unique)] + Model::indexes()，迁移自动创建索引（SQLite/Postgres IF NOT EXISTS，MySQL 查 information_schema）；SQLite 文件池启用 busy_timeout=5s + WAL；order_by 校验、filter_contains 转义、LIMIT/OFFSET 参数绑定；Postgres 不支持列类型改为报错。',
+        'bee_config：INI 支持 [default] + runmode 段覆盖与 #[config(crate = "…")]；bee_search：ES/OpenSearch scroll 分页（search_scroll / scroll_id）；InfluxDB Token 认证与 Neo4j / ArangoDB Basic 认证；bee_rust 增加 kv-* / cache-* / search-* / graph-* / tsdb-* feature 透传，full 包含 search/graph/tsdb crate。',
+        '安全：Session 缓存键加 bee:sess: 命名空间；is_safe_redirect_url 拒绝反斜杠封堵 /\evil.com；ClickHouse 反引号转义；order_by / LIKE 注入面收紧；bee_cache 与 bee_kv 的 Redis/Memcache 连接层合并到 bee_cache::shared。',
+        'bee_cli run --watch 使用独立进程组并杀掉整组；MemoryCache 定期清理过期条目；latency 响应缓存 key 升至 128 位；测试总数更新为 492。'
+      ]
+    },
+    en: {
+      title: 'MVC pipeline live and security hardening',
+      summary: 'The Controller/Session/Filter pipeline is now wired to the router, ORM gains indexes and unique constraints, SQLite enables WAL + busy_timeout, sessions are namespaced, open redirects are closed, HTTP drivers authenticate, and Redis/Memcache plumbing is shared.',
+      items: [
+        'bee_router: mount controllers with Router::context(ContextConfig) + ns.controller, running the full Session / Filter / dispatch pipeline; new CookieOptions (Secure / SameSite / Path) and Context::with_cookie_options.',
+        'bee_orm: #[bee(index)] / #[bee(unique)] + Model::indexes(); migrations create indexes (SQLite/Postgres IF NOT EXISTS, MySQL via information_schema); SQLite file pools enable busy_timeout=5s + WAL; order_by validation, filter_contains escaping, bound LIMIT/OFFSET; Postgres unsupported column types now error.',
+        'bee_config: INI supports a [default] + runmode section overlay and #[config(crate = "…")]; bee_search: ES/OpenSearch scroll paging (search_scroll / scroll_id); InfluxDB token auth and Neo4j / ArangoDB Basic auth; bee_rust gains kv-* / cache-* / search-* / graph-* / tsdb-* pass-throughs and full includes the search/graph/tsdb crates.',
+        'Security: session cache keys are namespaced (bee:sess:), is_safe_redirect_url rejects backslashes closing /\evil.com, ClickHouse escapes backticks, order_by / LIKE injection surfaces are closed; bee_cache and bee_kv share the Redis/Memcache plumbing in bee_cache::shared.',
+        'bee_cli run --watch kills the whole process group; MemoryCache sweeps expired entries; the latency response-cache key is 128 bits; test count is now 492.'
+      ]
+    }
+  },
+  {
+    version: '1.6.2', date: '2026-11-04', tag: 'hardening',
     zh: {
       title: '审计清零与字体授权整理',
       summary: '示例锁文件关闭 6 个 RUSTSEC 漏洞与 1 个 unsound 警告；bee_config 移除多余的 serde_json 运行时依赖；站点字体全部换成免费/开源字体，并新增 Ctrl/Cmd+K 双语搜索。',

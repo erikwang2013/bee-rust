@@ -4,6 +4,39 @@
 
 > 版本策略：项目处于 1.x 期间，次版本可能包含破坏性 API 变更；如果对 `OrmError` 做穷举 match，请锁定精确版本。参见 1.3.0 与 1.6.0。
 
+## [1.7.0] — 2026-12-27
+
+### 新增
+- `bee_router`：MVC 管线可直接挂载到路由——`Router::context(ContextConfig::new(cache, templates))` + `ns.controller(path, ctrl)` 为任意 HTTP 方法运行 Session 恢复、过滤器、`prepare` / `handle` / `finish` 与 Session 保存 / `Set-Cookie`；`ContextConfig` 携带 TTL、过滤器与 `CookieOptions`（`Secure` / `SameSite` / `Path`），`Context::with_cookie_options` 供手工调用 `dispatch` 时使用。
+- `bee_orm`：`#[bee(index)]` / `#[bee(unique)]` 通过 `Model::indexes()` 输出 `IndexDef` 元数据，`migrate::create_table` / `sync` / `add_missing_columns` 创建 `{table}_{column}_idx` / `_uniq` 索引（SQLite / Postgres 用 `IF NOT EXISTS`，MySQL 查 `information_schema.statistics`；后补列在同一次运行中建索引）。
+- `bee_config`：INI 加载按 runmode 段覆盖——`BEE_RUNMODE`（或 `[default]` 的 `runmode` 键）选中 `[dev]` / `[prod]` 段覆盖 `[default]`；新增 `#[config(crate = "…")]`，派生代码经重导出使用 `serde_json`，无需直接依赖。
+- `bee_search`：`SearchEngine::search_scroll(index, query, keep_alive)` 与 `SearchResult::scroll_id` 暴露 Elasticsearch / OpenSearch 滚动游标（初始 `?scroll=` 请求、解析 `_scroll_id`、`scroll()` 续期）。
+- `bee_tsdb` / `bee_graph`：`InfluxDB::with_token` 发送 `Authorization: Token …`；`Neo4j::with_basic_auth` 与 `ArangoDB::with_basic_auth` 发送 HTTP Basic 认证。
+- `bee_rust`：为每个存储后端增加 feature 透传（`kv-redis*`、`kv-memcached`、`cache-redis*`、`cache-memcache`、`search-*`、`graph-*`、`tsdb-*`）；`full` 现包含 `search` / `graph` / `tsdb` crate。
+
+### 安全
+- `bee_session`：Session 缓存键加命名空间（`bee:sess:{id}`），Cookie 值不再能指向应用或响应缓存条目。
+- `bee_router`：`is_safe_redirect_url` 拒绝反斜杠，封堵 `/\evil.com` 开放重定向绕过。
+- `bee_orm`：`QuerySet::order_by` 校验 `column [ASC|DESC]` 并拒绝原始 SQL；`filter_contains` 转义 `%` / `_` / `!`（`ESCAPE '!'`）；Postgres 不支持的类型或解码失败返回 `QueryError` 而非静默读成 `NULL`。
+- `bee_search`：ClickHouse 反引号转义文档 key 与索引名。
+- `bee_tsdb` / `bee_graph`：认证服务器现在可访问（`InfluxDB` Token、`Neo4j` / `ArangoDB` Basic 认证）。
+
+### 变更
+- `bee_router`：过期 Session Cookie 不再持久化空 Session（写入数据前不写缓存也不发 `Set-Cookie`）；`MemoryCache` 每 256 次写入清理过期条目。
+- `bee_orm`：SQLite 文件库每连接设置 `busy_timeout=5s` + `journal_mode=WAL`；`QuerySet` 执行 SQL 将 `LIMIT` / `OFFSET` 绑定为参数（Postgres 预编译缓存有界；`to_sql()` 保留字面量）。
+- `bee_tsdb` / `bee_router`：QuestDB `write_batch` 拒绝混合 measurement / 列集合而非静默丢字段；latency 响应缓存键升为 128 位。
+- `bee_cli`：`run --watch` 使用独立进程组并杀掉整组，旧应用不再占住端口。
+- `bee_cache` / `bee_kv`：共享 Redis / Sentinel / Cluster 连接池与 Memcache 辅助函数集中到 `bee_cache::shared`；`bee_kv` 在 `redis` / `memcached` feature 下复用。
+
+### 移除
+- 删除 `bee_kv` 中重复的 Redis / Memcache 连接代码（改由 `bee_cache::shared` 提供）及其重复测试。
+
+### 限制
+- `SearchResult` 新增 `scroll_id` 字段——结构体字面量需补该字段。
+- Postgres 数组、`uuid` 等不支持列类型现在读取出错而非返回 `NULL`，需在 SQL 中显式转换。
+- `full` 包含 search / graph / tsdb crate，但存储驱动仍需单独开启。
+- 配置仅支持 INI（`[default]` + 一个 runmode 段）；YAML / ENV / toml 从未实现。
+
 ## [1.6.2] — 2026-11-04
 
 ### 安全

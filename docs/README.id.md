@@ -87,7 +87,7 @@ bee_kv/             # Abstraksi terpadu KV/Cache — Redis / Memcached
 bee_search/         # Mesin pencarian/analitik — Elasticsearch + OpenSearch + ClickHouse
 bee_graph/          # Basis data graf — Neo4j + NebulaGraph + ArangoDB
 bee_tsdb/           # Basis data deret waktu — InfluxDB + Apache IoTDB + QuestDB
-bee_config/         # Manajemen konfigurasi — INI/YAML/ENV + hot-reload
+bee_config/         # Manajemen konfigurasi — INI + hot-reload
 bee_cache/          # Abstraksi cache — Memory / Redis / Memcache
 bee_session/        # Session — backend Memory, Redis (diimplementasikan) / Cookie, Database (direncanakan)
 bee_logs/           # Logging — log bertingkat + integrasi tracing
@@ -117,7 +117,7 @@ bee_cli/            # CLI — scaffolding/generasi kode/run dev/pack (migrate in
   │  - param extract      │  │                 │  │                       │
   ├────────────────────────┤  ├────────────────┤  ├───────────────────────┤
   │ bee_template           │  │ bee_config     │  │ bee_logs              │
-  │  - template render     │  │  - INI/YAML/ENV│  │  - multi-level log    │
+  │  - template render     │  │  - INI         │  │  - multi-level log    │
   │  - HTML/JSON           │  │  - hot reload   │  │  - tracing integrate  │
   ├────────────────────────┤  ├────────────────┤  └───────────────────────┘
   │ bee_session            │  │ bee_cache      │
@@ -191,15 +191,15 @@ Controller MVC: trait `Controller` + `Context`, mendukung namespace rute, regist
 
 - Output respons: `ctx.json()` / `ctx.text()` / `ctx.html()`
 - Pengalihan / pembatalan: `ctx.redirect()` / `ctx.abort()`
-- Sesi dan parameter: `ctx.session` / `ctx.params`
+- Sesi dan parameter: `ctx.session` / `ctx.session_mut()`
 - Anggaran latensi (opsional): `Router::latency(LatencyConfig::new(cache))` memberi GET/HEAD anggaran total default 6 ms (4 ms handler + 2 ms cadangan cache-fallback); respons publik di-cache dan diputar ulang saat timeout dengan `X-Bee-Cache: stale`, atau permintaan mengembalikan 504. Operasi tulis tetap memakai timeout 30 s; `LatencyStats` mengekspos P50/P99.
 
 ### Deteksi Keamanan (fitur `security`)
 
-Filter deteksi serangan berbasis [security-rust](https://crates.io/crates/security-rust), mencakup 27 jenis serangan seperti XSS, injeksi SQL, injeksi perintah, SSRF, diaktifkan dengan satu baris:
+Filter deteksi serangan berbasis [security-rust](https://crates.io/crates/security-rust), mencakup 32 jenis serangan seperti XSS, injeksi SQL, injeksi perintah, SSRF, diaktifkan dengan satu baris:
 
 ```rust
-let security = SecurityFilter::new();  // 27 detektor semuanya aktif
+let security = SecurityFilter::new();  // 32 detektor semuanya aktif
 ```
 
 ### ORM (bee_orm)
@@ -208,7 +208,7 @@ Macro turunan `#[derive(Model)]` (dengan `#[bee(table / column / pk / auto / ign
 
 ### Manajemen Konfigurasi (bee_config)
 
-Macro turunan `#[derive(Config)]`, mendukung pemuatan INI / YAML / ENV dan hot-reload.
+Macro turunan `#[derive(Config)]`, mendukung pemuatan INI dan hot-reload.
 
 ### Mesin Penyimpanan
 
@@ -265,7 +265,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.6.2", features = ["full"] }
+bee_rust = { version = "1.7.0", features = ["full"] }
 ```
 
 ## Catatan Teknis
@@ -314,23 +314,23 @@ bee_rust = { version = "1.6.2", features = ["full"] }
 
 ### Cakupan Pengujian
 
-Seluruh 475 pengujian di repositori lolos:
+Seluruh 492 pengujian di repositori lolos:
 
 | Crate | Jumlah Pengujian |
 |-------|--------|
-| bee_config | 8 |
-| bee_cache | 27 |
+| bee_config | 10 |
+| bee_cache | 28 |
 | bee_template | 2 |
 | bee_logs | 3 |
-| bee_kv | 46 |
-| bee_search | 21 |
-| bee_graph | 19 |
-| bee_tsdb | 19 |
-| bee_orm | 211 |
-| bee_orm_macro | 26 |
-| bee_session | 2 |
-| bee_router | 61 |
-| bee_cli | 30 |
+| bee_kv | 37 |
+| bee_search | 23 |
+| bee_graph | 21 |
+| bee_tsdb | 21 |
+| bee_orm | 221 |
+| bee_orm_macro | 27 |
+| bee_session | 3 |
+| bee_router | 65 |
+| bee_cli | 31 |
 
 ## Dukungan
 

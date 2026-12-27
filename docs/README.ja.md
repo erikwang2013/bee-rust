@@ -87,7 +87,7 @@ bee_kv/             # KV/Cache 統一抽象 — Redis、Memcached
 bee_search/         # 検索/分析エンジン — Elasticsearch + OpenSearch + ClickHouse
 bee_graph/          # グラフデータベース — Neo4j + NebulaGraph + ArangoDB
 bee_tsdb/           # 時系列データベース — InfluxDB + Apache IoTDB + QuestDB
-bee_config/         # 設定管理 — INI/YAML/ENV + ホットリロード
+bee_config/         # 設定管理 — INI + ホットリロード
 bee_cache/          # キャッシュ抽象 — Memory、Redis、Memcache
 bee_session/        # Session — Memory、Redis（実装済み） / Cookie、Database（計画中） バックエンド
 bee_logs/           # ログ — 多段階ログ + tracing 統合
@@ -117,7 +117,7 @@ bee_cli/            # CLI — スキャフォールディング/コード生成/
   │  - param extract      │  │                 │  │                       │
   ├────────────────────────┤  ├────────────────┤  ├───────────────────────┤
   │ bee_template           │  │ bee_config     │  │ bee_logs              │
-  │  - template render     │  │  - INI/YAML/ENV│  │  - multi-level log    │
+  │  - template render     │  │  - INI         │  │  - multi-level log    │
   │  - HTML/JSON           │  │  - hot reload   │  │  - tracing integrate  │
   ├────────────────────────┤  ├────────────────┤  └───────────────────────┘
   │ bee_session            │  │ bee_cache      │
@@ -191,15 +191,15 @@ MVC コントローラ：`Controller` trait + `Context`。ルートネームス�
 
 - レスポンス出力：`ctx.json()` / `ctx.text()` / `ctx.html()`
 - リダイレクト / 中断：`ctx.redirect()` / `ctx.abort()`
-- セッションとパラメータ：`ctx.session` / `ctx.params`
+- セッションとパラメータ：`ctx.session` / `ctx.session_mut()`
 - レイテンシ予算（オプトイン）：`Router::latency(LatencyConfig::new(cache))` は GET/HEAD にデフォルト 6 ms の合計予算（ハンドラ 4 ms + キャッシュフォールバック予備 2 ms）を与えます。公開レスポンスはキャッシュされ、タイムアウト時には `X-Bee-Cache: stale` を付けて再送信されるか、リクエストは 504 を返します。書き込みは 30 s のタイムアウトを維持し、`LatencyStats` は P50/P99 を公開します。
 
 ### セキュリティ検知（`security` feature）
 
-[security-rust](https://crates.io/crates/security-rust) に基づく攻撃検知フィルタ。XSS、SQL インジェクション、コマンドインジェクション、SSRF など 27 種類の攻撃タイプをカバーし、一行で有効化できます：
+[security-rust](https://crates.io/crates/security-rust) に基づく攻撃検知フィルタ。XSS、SQL インジェクション、コマンドインジェクション、SSRF など 32 種類の攻撃タイプをカバーし、一行で有効化できます：
 
 ```rust
-let security = SecurityFilter::new();  // 27 個の検出器をすべて有効化
+let security = SecurityFilter::new();  // 32 個の検出器をすべて有効化
 ```
 
 ### ORM（bee_orm）
@@ -208,7 +208,7 @@ let security = SecurityFilter::new();  // 27 個の検出器をすべて有効�
 
 ### 設定管理（bee_config）
 
-`#[derive(Config)]` 派生マクロ。INI / YAML / ENV の読み込みとホットリロードをサポート。
+`#[derive(Config)]` 派生マクロ。INI の読み込みとホットリロードをサポート。
 
 ### ストレージエンジン
 
@@ -265,7 +265,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.6.2", features = ["full"] }
+bee_rust = { version = "1.7.0", features = ["full"] }
 ```
 
 ## 技術詳細
@@ -314,23 +314,23 @@ bee_rust = { version = "1.6.2", features = ["full"] }
 
 ### テストカバレッジ
 
-リポジトリ全体で 475 個のテストがパス：
+リポジトリ全体で 492 個のテストがパス：
 
 | Crate | テスト数 |
 |-------|--------|
-| bee_config | 8 |
-| bee_cache | 27 |
+| bee_config | 10 |
+| bee_cache | 28 |
 | bee_template | 2 |
 | bee_logs | 3 |
-| bee_kv | 46 |
-| bee_search | 21 |
-| bee_graph | 19 |
-| bee_tsdb | 19 |
-| bee_orm | 211 |
-| bee_orm_macro | 26 |
-| bee_session | 2 |
-| bee_router | 61 |
-| bee_cli | 30 |
+| bee_kv | 37 |
+| bee_search | 23 |
+| bee_graph | 21 |
+| bee_tsdb | 21 |
+| bee_orm | 221 |
+| bee_orm_macro | 27 |
+| bee_session | 3 |
+| bee_router | 65 |
+| bee_cli | 31 |
 
 ## サポート歓迎
 

@@ -111,7 +111,7 @@ bee_kv/             # KV/Cache 统一抽象 — Redis、Memcached
 bee_search/         # 搜索/分析引擎 — Elasticsearch + OpenSearch + ClickHouse
 bee_graph/          # 图数据库 — Neo4j + NebulaGraph + ArangoDB
 bee_tsdb/           # 时序数据库 — InfluxDB + Apache IoTDB + QuestDB
-bee_config/         # 配置管理 — INI/YAML/ENV + 热更新
+bee_config/         # 配置管理 — INI（[default] + runmode 段覆盖）+ 热更新
 bee_cache/          # 缓存抽象 — Memory、Redis、Memcache
 bee_session/        # Session — Memory、Redis（已实现） / Cookie、Database（规划中） 后端
 bee_logs/           # 日志 — 多级日志 + tracing 集成
@@ -141,7 +141,7 @@ bee_cli/            # CLI — 脚手架/代码生成/开发运行/打包（含 m
   │  - param extract      │  │                 │  │                       │
   ├────────────────────────┤  ├────────────────┤  ├───────────────────────┤
   │ bee_template           │  │ bee_config     │  │ bee_logs              │
-  │  - template render     │  │  - INI/YAML/ENV│  │  - multi-level log    │
+  │  - template render     │  │  - INI         │  │  - multi-level log    │
   │  - HTML/JSON           │  │  - hot reload   │  │  - tracing integrate  │
   ├────────────────────────┤  ├────────────────┤  └───────────────────────┘
   │ bee_session            │  │ bee_cache      │
@@ -215,28 +215,29 @@ MVC 控制器：`Controller` trait + `Context`，支持路由命名空间、REST
 
 - 响应输出：`ctx.json()` / `ctx.text()` / `ctx.html()`
 - 重定向 / 中断：`ctx.redirect()` / `ctx.abort()`
-- 会话与参数：`ctx.session` / `ctx.params`
+- 会话访问：`ctx.session` / `ctx.session_mut()`；cookie 属性经 `ContextConfig::cookie_options`（`Secure` / `SameSite` / `Path`）配置
+- 控制器挂载：`Router::context(ContextConfig::new(cache, templates))` 后由 `ns.controller("/path", MyController)` 注册，自动运行 Session + Filter + `dispatch` 管线（详见 API 参考）
 - 延迟预算（opt-in）：`Router::latency(LatencyConfig::new(cache))` 为 GET/HEAD 设置默认 6ms 总预算（4ms handler + 2ms 缓存降级），公开响应可缓存并在超时后以 `X-Bee-Cache: stale` 降级；无缓存返回 504。写请求保持 30s；`LatencyStats` 提供 P50/P99。
 
 ### 安全检测（`security` feature）
 
-基于 [security-rust](https://crates.io/crates/security-rust) 的攻击检测过滤器，覆盖 XSS、SQL 注入、命令注入、SSRF 等 27 种攻击类型，一行开启：
+基于 [security-rust](https://crates.io/crates/security-rust) 的攻击检测过滤器，覆盖 XSS、SQL 注入、命令注入、SSRF 等 32 种攻击类型，一行开启：
 
 ```rust
-let security = SecurityFilter::new();  // 27 个检测器全开
+let security = SecurityFilter::new();  // 32 个检测器全开
 ```
 
 ### ORM（bee_orm）
 
-`#[derive(Model)]` 派生宏（支持 `#[bee(table / column / pk / auto / ignore / auto_now_add / soft_delete / shard_key)]`）+ QuerySet 链式查询与执行（`all` / `one` / `count` / `exists` / `update` / `delete` / `filter_in`，聚合 `sum` / `avg` / `min` / `max`）+ 非破坏性迁移（`migrate::create_table` / `add_missing_columns` / `sync`）+ 关系查询（`belongs_to` / has_many `children*` / 多对多 `m2m`）+ JSON 列（`serde_json::Value`）+ 三后端连接池（含事务与超时控制），支持 SQLite、PostgreSQL、MySQL、TiDB；分库分表（`ShardedPools` + `HashRouter`，`#[bee(shard_key)]` / `for_model` 直接按实例路由，分片键必须由调用方提供——不能是自动/时间戳字段，NULL 不可路由；查询必须带分片键，不支持跨分片查询/事务）。支持 MySQL 5.7–9.x 与 MariaDB 10.11+；`sync_all_parallel` 并发迁移所有分片，`all_shards()` / `pools()` 暴露连接池供运维使用。统一 `PoolStatus` / `pool_status()` 与慢查询包装器 `TimedDb`；分片错误单独归入 `OrmError::ShardError`，`OrmError` 为 `#[non_exhaustive]`。
+`#[derive(Model)]` 派生宏（支持 `#[bee(table / column / pk / auto / ignore / auto_now_add / soft_delete / shard_key / index / unique)]`）+ QuerySet 链式查询与执行（`all` / `one` / `count` / `exists` / `update` / `delete` / `filter_in`，聚合 `sum` / `avg` / `min` / `max`）+ 非破坏性迁移（`migrate::create_table` / `add_missing_columns` / `sync`，`#[bee(unique)]` / `#[bee(index)]` 自动建索引）+ 关系查询（`belongs_to` / has_many `children*` / 多对多 `m2m`）+ JSON 列（`serde_json::Value`）+ 三后端连接池（含事务与超时控制），支持 SQLite、PostgreSQL、MySQL、TiDB；分库分表（`ShardedPools` + `HashRouter`，`#[bee(shard_key)]` / `for_model` 直接按实例路由，分片键必须由调用方提供——不能是自动/时间戳字段，NULL 不可路由；查询必须带分片键，不支持跨分片查询/事务）。支持 MySQL 5.7–9.x 与 MariaDB 10.11+；`sync_all_parallel` 并发迁移所有分片，`all_shards()` / `pools()` 暴露连接池供运维使用。统一 `PoolStatus` / `pool_status()` 与慢查询包装器 `TimedDb`；分片错误单独归入 `OrmError::ShardError`，`OrmError` 为 `#[non_exhaustive]`。
 
 ### 配置管理（bee_config）
 
-`#[derive(Config)]` 派生宏，支持 INI / YAML / ENV 加载与热更新。
+`#[derive(Config)]` 派生宏：INI 加载（`[default]` 段，`BEE_RUNMODE` 或 `[default]` 里的 `runmode` 选中的 `[dev]`/`[prod]` 段覆盖同名键）+ 热更新；只依赖 `bee_rust` 时用 `#[config(crate = "bee_rust::bee_config")]`。
 
 ### 存储引擎
 
-KV / Cache（Redis / Memcached）、搜索引擎（Elasticsearch / OpenSearch / ClickHouse）、图数据库（Neo4j / NebulaGraph / ArangoDB）、时序数据库（InfluxDB / IoTDB / QuestDB）统一 trait 抽象，驱动按 feature gate 编译；Redis 后端使用真实连接池（`deadpool-redis`），并提供分布式锁 `bee_kv::RedisLock`（`SET NX PX` 获取 + Lua 释放、`acquire` 有界等待、`try_lock_with_watchdog` 自动续期）。Redis 池提供 `status()` / `RedisPoolStatus`、可配置响应超时的 `RedisOptions`，`redis-tls` 支持 `rediss://` 与 URL 内的 ACL 凭据；`redis-sentinel` / `redis-cluster` 分别提供 Sentinel 与 Cluster 的 KV/缓存后端。Sentinel 的首个 Sentinel URL 同时为 master 连接提供 ACL 凭据、数据库、协议与 TLS；池中连接仍只 PING 回收、不校验角色，故障转移后旧 master 若仍可连可能继续被使用。Cluster 命令不受响应超时约束。
+KV / Cache（Redis / Memcached）、搜索引擎（Elasticsearch / OpenSearch / ClickHouse）、图数据库（Neo4j / NebulaGraph / ArangoDB）、时序数据库（InfluxDB / IoTDB / QuestDB）统一 trait 抽象，驱动按 feature gate 编译；Redis 后端使用真实连接池（`deadpool-redis`），并提供分布式锁 `bee_kv::RedisLock`（`SET NX PX` 获取 + Lua 释放、`acquire` 有界等待、`try_lock_with_watchdog` 自动续期）。Redis 池提供 `status()` / `RedisPoolStatus`、可配置响应超时的 `RedisOptions`，`redis-tls` 支持 `rediss://` 与 URL 内的 ACL 凭据；`redis-sentinel` / `redis-cluster` 分别提供 Sentinel 与 Cluster 的 KV/缓存后端；连接池与 Memcache 辅助实现由 `bee_cache::shared` 统一提供。Sentinel 的首个 Sentinel URL 同时为 master 连接提供 ACL 凭据、数据库、协议与 TLS；池中连接仍只 PING 回收、不校验角色，故障转移后旧 master 若仍可连可能继续被使用。Cluster 命令不受响应超时约束。搜索引擎支持 ES/OS 滚动分页（`search_scroll` / `scroll_id`）；InfluxDB 支持 `.with_token()`，Neo4j / ArangoDB 支持 `.with_basic_auth()`。
 
 ### Session、日志、模板
 
@@ -289,8 +290,11 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.6.2", features = ["full"] }
+bee_rust = { version = "1.7.0", features = ["full"] }
 ```
+
+`full` 包含核心 crate 与安全过滤；存储后端按需用透传 feature 开启，例如
+`features = ["kv-redis", "cache-redis", "orm-postgres", "search-elasticsearch", "graph-neo4j", "tsdb-influxdb"]`（完整列表见 `crates/bee_rust/Cargo.toml`）。
 
 ## 技术说明
 
@@ -304,7 +308,7 @@ bee_rust = { version = "1.6.2", features = ["full"] }
 | 模板引擎 | tera 1.x |
 | 日志底层 | tracing + tracing-subscriber |
 | CLI | clap 4 |
-| 配置解析 | toml / serde_yaml / 自研 INI |
+| 配置解析 | 自研 INI（`[default]` + runmode 段覆盖） |
 | 错误处理 | thiserror |
 | 过程宏 | syn + quote + proc-macro2 |
 
@@ -338,23 +342,23 @@ bee_rust = { version = "1.6.2", features = ["full"] }
 
 ### 测试覆盖
 
-全仓 475 个测试通过：
+全仓 492 个测试通过：
 
 | Crate | 测试数 |
 |-------|--------|
-| bee_config | 8 |
-| bee_cache | 27 |
+| bee_config | 10 |
+| bee_cache | 28 |
 | bee_template | 2 |
 | bee_logs | 3 |
-| bee_kv | 46 |
-| bee_search | 21 |
-| bee_graph | 19 |
-| bee_tsdb | 19 |
-| bee_orm | 211 |
-| bee_orm_macro | 26 |
-| bee_session | 2 |
-| bee_router | 61 |
-| bee_cli | 30 |
+| bee_kv | 37 |
+| bee_search | 23 |
+| bee_graph | 21 |
+| bee_tsdb | 21 |
+| bee_orm | 221 |
+| bee_orm_macro | 27 |
+| bee_session | 3 |
+| bee_router | 65 |
+| bee_cli | 31 |
 
 ## 欢迎支持
 

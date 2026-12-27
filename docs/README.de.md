@@ -87,7 +87,7 @@ bee_kv/             # Vereinheitlichte KV/Cache-Abstraktion — Redis / Memcache
 bee_search/         # Such-/Analyse-Engine — Elasticsearch + OpenSearch + ClickHouse
 bee_graph/          # Graphdatenbank — Neo4j + NebulaGraph + ArangoDB
 bee_tsdb/           # Zeitreihendatenbank — InfluxDB + Apache IoTDB + QuestDB
-bee_config/         # Konfigurationsverwaltung — INI/YAML/ENV + Hot-Reload
+bee_config/         # Konfigurationsverwaltung — INI + Hot-Reload
 bee_cache/          # Cache-Abstraktion — Memory / Redis / Memcache
 bee_session/        # Session — Memory, Redis (implementiert) / Cookie, Database (geplant)-Backends
 bee_logs/           # Logging — mehrstufige Logs + tracing-Integration
@@ -117,7 +117,7 @@ bee_cli/            # CLI — Scaffolding/Codegenerierung/Entwicklungsbetrieb/Pa
   │  - Parameter-Extraktion │                 │  │                       │
   ├────────────────────────┤  ├────────────────┤  ├───────────────────────┤
   │ bee_template           │  │ bee_config     │  │ bee_logs              │
-  │  - Template-Rendering  │  │  - INI/YAML/ENV│  │  - mehrstufige Logs   │
+  │  - Template-Rendering  │  │  - INI         │  │  - mehrstufige Logs   │
   │  - HTML/JSON           │  │  - Hot-Reload   │  │  - tracing-Integration│
   ├────────────────────────┤  ├────────────────┤  └───────────────────────┘
   │ bee_session            │  │ bee_cache      │
@@ -191,15 +191,15 @@ MVC-Controller: `Controller`-Trait + `Context`, mit Routing-Namespaces, Registri
 
 - Antwortausgabe: `ctx.json()` / `ctx.text()` / `ctx.html()`
 - Weiterleitung / Abbruch: `ctx.redirect()` / `ctx.abort()`
-- Session und Parameter: `ctx.session` / `ctx.params`
+- Session und Parameter: `ctx.session` / `ctx.session_mut()`
 - Latenzbudget (optional): `Router::latency(LatencyConfig::new(cache))` gibt GET/HEAD ein standardmäßiges Gesamtbudget von 6 ms (4 ms Handler + 2 ms Reserve für den Cache-Fallback); öffentliche Antworten werden zwischengespeichert und bei Timeout mit `X-Bee-Cache: stale` erneut ausgeliefert, andernfalls liefert die Anfrage 504. Schreibvorgänge behalten das 30-s-Timeout; `LatencyStats` stellt P50/P99 bereit.
 
 ### Sicherheitserkennung (`security`-Feature)
 
-Ein auf [security-rust](https://crates.io/crates/security-rust) basierender Angriffserkennungs-Filter, der 27 Angriffstypen wie XSS, SQL-Injection, Command-Injection und SSRF abdeckt — mit einer Zeile aktiviert:
+Ein auf [security-rust](https://crates.io/crates/security-rust) basierender Angriffserkennungs-Filter, der 32 Angriffstypen wie XSS, SQL-Injection, Command-Injection und SSRF abdeckt — mit einer Zeile aktiviert:
 
 ```rust
-let security = SecurityFilter::new();  // alle 27 Detektoren aktiv
+let security = SecurityFilter::new();  // alle 32 Detektoren aktiv
 ```
 
 ### ORM (bee_orm)
@@ -208,7 +208,7 @@ let security = SecurityFilter::new();  // alle 27 Detektoren aktiv
 
 ### Konfigurationsverwaltung (bee_config)
 
-`#[derive(Config)]`-Derivierungsmakro, unterstützt das Laden aus INI / YAML / ENV sowie Hot-Reload.
+`#[derive(Config)]`-Derivierungsmakro, unterstützt das Laden aus INI sowie Hot-Reload.
 
 ### Speicher-Engines
 
@@ -265,7 +265,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.6.2", features = ["full"] }
+bee_rust = { version = "1.7.0", features = ["full"] }
 ```
 
 ## Technische Hinweise
@@ -314,23 +314,23 @@ bee_rust = { version = "1.6.2", features = ["full"] }
 
 ### Testabdeckung
 
-Alle 475 Tests des Repositories bestehen:
+Alle 492 Tests des Repositories bestehen:
 
 | Crate | Anzahl der Tests |
 |-------|--------|
-| bee_config | 8 |
-| bee_cache | 27 |
+| bee_config | 10 |
+| bee_cache | 28 |
 | bee_template | 2 |
 | bee_logs | 3 |
-| bee_kv | 46 |
-| bee_search | 21 |
-| bee_graph | 19 |
-| bee_tsdb | 19 |
-| bee_orm | 211 |
-| bee_orm_macro | 26 |
-| bee_session | 2 |
-| bee_router | 61 |
-| bee_cli | 30 |
+| bee_kv | 37 |
+| bee_search | 23 |
+| bee_graph | 21 |
+| bee_tsdb | 21 |
+| bee_orm | 221 |
+| bee_orm_macro | 27 |
+| bee_session | 3 |
+| bee_router | 65 |
+| bee_cli | 31 |
 
 ## Unterstützung willkommen
 

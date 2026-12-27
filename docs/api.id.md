@@ -27,6 +27,29 @@ impl Controller for UserController {
 }
 ```
 
+### Memasang controller di router
+
+Router menerima sumber daya pipeline lewat `Router::context(ContextConfig::new(cache, templates))`; `ns.controller(path, ctrl)` memasang controller (semua metode HTTP) dan menjalankan pemulihan sesi, filter, `prepare` / `handle` / `finish`, serta penyimpanan sesi / `Set-Cookie`. `ContextConfig` membawa TTL, filter, dan `CookieOptions` (`Secure` / `SameSite` / `Path`).
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::MemoryCache;
+use bee_template::TemplateEngine;
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let templates = Arc::new(TemplateEngine::new(std::path::Path::new("templates"))?);
+let config = ContextConfig::new(cache, templates)
+    .ttl(Duration::from_secs(3600))
+    .filter(SecurityFilter::new())
+    .cookie_options(CookieOptions { path: "/".into(), same_site: SameSite::Lax, secure: true });
+let app = Router::new()
+    .context(config)
+    .ns("/api/v1", |ns| ns.controller("/users", UserController))
+    .build();
+```
+
+
 ### Registrasi Rute
 
 ```rust
@@ -86,7 +109,6 @@ let app = Router::new()
 - `ctx.redirect()` — pengalihan
 - `ctx.abort()` — membatalkan permintaan
 - `ctx.session` — akses sesi
-- `ctx.params` — parameter jalur
 
 ### Anggaran latensi dan fallback cache
 
@@ -121,12 +143,12 @@ Kontrak cache:
 
 ## Deteksi Keamanan (fitur `security`)
 
-Filter deteksi serangan berbasis [security-rust](https://crates.io/crates/security-rust), mencakup 27 jenis serangan seperti XSS, injeksi SQL, injeksi perintah, SSRF:
+Filter deteksi serangan berbasis [security-rust](https://crates.io/crates/security-rust), mencakup 32 jenis serangan seperti XSS, injeksi SQL, injeksi perintah, SSRF:
 
 ```rust
 use bee_rust::prelude::*;
 
-let security = SecurityFilter::new();  // 27 detektor semuanya aktif
+let security = SecurityFilter::new();  // 32 detektor semuanya aktif
 ```
 
 Aktifkan di `Cargo.toml`:
@@ -220,6 +242,10 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
 > Dua bentuk tulis: `insert()` mengembalikan baris terpengaruh (`u64`); `create()` menyisipkan lalu membaca ulang baris dan mengembalikan instance dengan primary key `auto` / nilai bawaan terisi (`NotFound` bila gagal dibaca ulang) — pakai `create()` begitu butuh primary key (lihat contoh m2m di bawah).
 
 > Migrasi kini tersedia: `bee_orm::migrate` (`create_table` / `add_missing_columns` / `sync`) menghasilkan DDL sesuai dialek — membuat tabel dan menambah kolom yang belum ada, tidak pernah menghapus atau mengubah. Pembacaan relasi mencakup `belongs_to`, has_many (`children*`), dan many-to-many (`m2m`). `#[bee(fk = …)]` menghasilkan DDL kunci asing: postgres dan sqlite (build bundled) menegakkan referensi, dan mysql dapat mengaktifkan kunci asing tingkat tabel lewat opt-in (di bawah).
+>
+> Indeks: `#[bee(index)]` / `#[bee(unique)]` menghasilkan `IndexDef` via `Model::indexes()`; `create_table` / `sync` / `add_missing_columns` membuat `{table}_{column}_idx` / `_uniq` (SQLite/Postgres `IF NOT EXISTS`, MySQL `information_schema.statistics`).
+>
+> Keamanan: `order_by` memvalidasi `column [ASC|DESC]`; `filter_contains` meng-escape `%`/`_`/`!` (`ESCAPE '!'`); eksekusi mengikat `LIMIT`/`OFFSET`; SQLite memasang `busy_timeout=5s` + WAL; Postgres mengembalikan `QueryError` untuk tipe tak didukung/decode gagal.
 
 ### Banyak-ke-banyak (`m2m`)
 
@@ -362,8 +388,10 @@ let rows = db.query("SELECT ...", &[]).await?;
 ## Manajemen Konfigurasi (bee_config)
 
 ```rust
-#[derive(Config)]
-#[config(file = "conf/app.conf")]
+use bee_config::{Config, ConfigSource};
+
+#[derive(serde::Deserialize, Config)]
+#[config(crate = "bee_rust::bee_config")]  // omit if bee_config is a direct dependency
 struct AppConfig {
     app_name: String,
     http_port: u16,
@@ -372,6 +400,8 @@ struct AppConfig {
 
 let cfg = AppConfig::load("conf/app.conf")?;
 ```
+
+> Pemuatan INI membaca `[default]` dan menimpa dengan seksi yang dipilih `BEE_RUNMODE` atau `runmode` di `[default]` (`[dev]` / `[prod]`); `#[config(crate = "…")]` menyelesaikan derive lewat ekspor ulang.
 
 ## Mesin Penyimpanan
 
@@ -424,15 +454,20 @@ use bee_search::SearchEngine;
 use bee_search::elasticsearch::Elasticsearch;   // memerlukan feature `elasticsearch`
 let engine = Elasticsearch::new("http://localhost:9200");   // konstruktor sinkron (tanpa `?`)
 let result = engine.search("my_index", serde_json::json!({"query": {"match_all": {}}})).await?;
+let page = engine.search_scroll("my_index", serde_json::json!({"query": {"match_all": {}}}), "5m").await?;
+if let Some(scroll_id) = page.scroll_id {
+    let next = engine.scroll(scroll_id).await?;
+}
 ```
 
-> Driver lain bekerja dengan cara yang sama dan juga opt-in: `opensearch`, `clickhouse` (feature dengan nama sama).
+> Driver lain bekerja dengan cara yang sama dan juga opt-in: `opensearch`, `clickhouse` (feature dengan nama sama). `search_scroll` / `scroll` didukung Elasticsearch dan OpenSearch; ClickHouse tidak punya kursor scroll.
 
 **Basis data graf (terimplementasi, opt-in):**
 ```rust
 use bee_graph::{GraphDB, Vertex};
 use bee_graph::neo4j::Neo4j;   // memerlukan feature `neo4j`
-let db = Neo4j::new("http://localhost:7474");   // konstruktor sinkron (tanpa `?`)
+let db = Neo4j::new("http://localhost:7474")
+    .with_basic_auth("neo4j", "password");   // konstruktor sinkron (tanpa `?`)
 let v = db.add_vertex(Vertex {
     id: "p1".into(),
     label: "Person".into(),
@@ -440,13 +475,14 @@ let v = db.add_vertex(Vertex {
 }).await?;
 ```
 
-> Driver lain bekerja dengan cara yang sama dan juga opt-in: `nebulagraph`, `arangodb` (feature dengan nama sama).
+> Driver lain bekerja dengan cara yang sama dan juga opt-in: `nebulagraph`, `arangodb` (feature dengan nama sama). Neo4j dan ArangoDB mendukung `.with_basic_auth(user, pass)` untuk server terautentikasi.
 
 **Basis data deret waktu (terimplementasi, opt-in):**
 ```rust
 use bee_tsdb::{Point, TimeSeriesDB};
 use bee_tsdb::influxdb::InfluxDB;   // memerlukan feature `influxdb`
-let tsdb = InfluxDB::new("http://localhost:8086");   // konstruktor sinkron (tanpa `?`)
+let tsdb = InfluxDB::new("http://localhost:8086")
+    .with_token("my-api-token");   // konstruktor sinkron (tanpa `?`)
 tsdb.write_point(Point {
     measurement: "cpu".into(),
     tags: [("host".to_string(), "srv1".to_string())].into_iter().collect(),
@@ -455,7 +491,7 @@ tsdb.write_point(Point {
 }).await?;
 ```
 
-> Driver lain bekerja dengan cara yang sama dan juga opt-in: `iotdb`, `questdb` (feature dengan nama sama).
+> Driver lain bekerja dengan cara yang sama dan juga opt-in: `iotdb`, `questdb` (feature dengan nama sama). `InfluxDB` mengirim token API v2 lewat `.with_token(token)`; QuestDB `write_batch` mensyaratkan measurement/kumpulan kolom sama per batch (`WriteError` jika tidak).
 
 ## Session
 

@@ -17,7 +17,7 @@ cargo add bee_rust
 
 ```toml
 [dependencies]
-bee_rust = "1.6.2"
+bee_rust = "1.7.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -57,7 +57,7 @@ curl http://localhost:8080/api/v1/health    # OK
 
 | Feature | ما الذي يضمّه | الوصف |
 |---------|-----------|-------|
-| `full` *(افتراضي)* | router, orm, kv, config, logs, cache, session, security, template | كل شيء دفعة واحدة |
+| `full` *(افتراضي)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | كل شيء دفعة واحدة |
 | `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | نواة الويب: التوجيه + المتحكّمات + سلسلة المرشّحات |
 | `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + تجمّع + ترحيلات + علاقات |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | تمرير خلفية `bee_orm` عبر `bee_rust` (ليست ضمن `full`) |
@@ -65,10 +65,10 @@ curl http://localhost:8080/api/v1/health    # OK
 | `kv` | bee_kv | تجريد KV |
 | `cache` | bee_cache, bee_config | تجريد التخزين المؤقت |
 | `session` | bee_session, bee_cache | جلسات (Memory/Redis مطبَّق؛ Cookie/Database مخطط لها) |
-| `config` | bee_config | INI / YAML / ENV + إعادة تحميل فورية |
+| `config` | bee_config | INI + إعادة تحميل فورية |
 | `logs` | bee_logs | تسجيل متدرّج + tracing |
 | `template` | bee_template | قوالب tera |
-| `security` | bee_router/security | 27 مرشّحًا لكشف الهجمات |
+| `security` | bee_router/security | 32 مرشّحًا لكشف الهجمات |
 | `search` | bee_search | Elasticsearch / OpenSearch / ClickHouse |
 | `graph` | bee_graph | Neo4j / NebulaGraph / ArangoDB |
 | `tsdb` | bee_tsdb | InfluxDB / Apache IoTDB / QuestDB |
@@ -76,7 +76,7 @@ curl http://localhost:8080/api/v1/health    # OK
 النواة الدنيا (بدون ORM أو مشغّلات قواعد البيانات)：
 
 ```toml
-bee_rust = { version = "1.6.2", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.7.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## الحزم الفرعية
@@ -102,7 +102,7 @@ bee_rust = { version = "1.6.2", default-features = false, features = ["router", 
 يمكن الاعتماد عليها منفردة أيضًا — مثلًا عميل Elasticsearch فقط：
 
 ```toml
-bee_search = { version = "1.6.2", features = ["elasticsearch"] }
+bee_search = { version = "1.7.0", features = ["elasticsearch"] }
 ```
 
 ## قواعد البيانات المدعومة

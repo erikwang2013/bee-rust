@@ -17,7 +17,7 @@ Or add it to `Cargo.toml`:
 
 ```toml
 [dependencies]
-bee_rust = "1.6.2"
+bee_rust = "1.7.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -53,22 +53,27 @@ A complete runnable project lives in [examples/hello](https://github.com/erikwan
 
 ## Feature flags
 
-`search`, `graph` and `tsdb` are **not** part of the default `full` set — enable them explicitly.
+`search`, `graph` and `tsdb` are part of the default `full` crate set; their storage drivers are still enabled per feature.
 
 | Feature | Pulls in | Notes |
 |---------|----------|-------|
-| `full` *(default)* | router, orm, kv, config, logs, cache, session, security, template | everything |
+| `full` *(default)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | everything |
 | `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Web core: routing + controllers + filter chain |
 | `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + pooling + migrations + relations |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | forward a `bee_orm` backend through `bee_rust` (not in `full`) |
 | `orm-chrono` / `orm-rust_decimal` | bee_orm type mapping | forward `chrono` / `rust_decimal` field types through `bee_rust` (not in `full`) |
+| `kv-redis*` / `kv-memcached` | KV storage drivers | forward `bee_kv`'s `redis*` / `memcached` features through `bee_rust` (not in `full`) |
+| `cache-redis*` / `cache-memcache` | cache storage drivers | forward `bee_cache`'s `redis*` / `memcache` features through `bee_rust` (not in `full`) |
+| `search-elasticsearch` / `search-opensearch` / `search-clickhouse` | search drivers | forward `bee_search` features through `bee_rust` (not in `full`) |
+| `graph-neo4j` / `graph-nebulagraph` / `graph-arangodb` | graph drivers | forward `bee_graph` features through `bee_rust` (not in `full`) |
+| `tsdb-influxdb` / `tsdb-iotdb` / `tsdb-questdb` | time-series drivers | forward `bee_tsdb` features through `bee_rust` (not in `full`) |
 | `kv` | bee_kv | KV abstraction |
 | `cache` | bee_cache, bee_config | cache abstraction |
 | `session` | bee_session, bee_cache | sessions (Memory/Redis implemented; Cookie/Database planned) |
-| `config` | bee_config | INI / YAML / ENV + hot reload |
+| `config` | bee_config | INI (`[default]` + runmode section overlay) + hot reload |
 | `logs` | bee_logs | levelled logging + tracing |
 | `template` | bee_template | tera templates |
-| `security` | bee_router/security | 27 attack-detection filters |
+| `security` | bee_router/security | 32 attack-detection filters |
 | `search` | bee_search | Elasticsearch / OpenSearch / ClickHouse |
 | `graph` | bee_graph | Neo4j / NebulaGraph / ArangoDB |
 | `tsdb` | bee_tsdb | InfluxDB / Apache IoTDB / QuestDB |
@@ -76,7 +81,7 @@ A complete runnable project lives in [examples/hello](https://github.com/erikwan
 Minimal core (no ORM, no database drivers):
 
 ```toml
-bee_rust = { version = "1.6.2", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.7.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## Sub-crates
@@ -86,9 +91,9 @@ The framework is a set of independently usable crates; `bee_rust` is the single 
 | Crate | What it does | Beego counterpart |
 |-------|--------------|-------------------|
 | `bee_rust` | meta crate, single entry point | — |
-| `bee_router` | routing + controllers + `Context` + filters + opt-in GET/HEAD latency budget | `server/web`, `context` |
-| `bee_orm` | ORM + QuerySet + CRUD + pooling + pool status / slow-query timing + non-destructive migrations + belongs_to/has_many relations + key-required sharding with `#[bee(shard_key)]` / parallel sync | `client/orm` |
-| `bee_config` | config + hot reload | `client/config` |
+| `bee_router` | routing + controllers + `Context` + filters + controller mounting (`Router::context` / `ns.controller`) + cookie options + opt-in GET/HEAD latency budget | `server/web`, `context` |
+| `bee_orm` | ORM + QuerySet + CRUD + pooling + pool status / slow-query timing + non-destructive migrations + `#[bee(index)]` / `#[bee(unique)]` + belongs_to/has_many relations + key-required sharding with `#[bee(shard_key)]` / parallel sync | `client/orm` |
+| `bee_config` | config (INI `[default]` + runmode section overlay) + hot reload | `client/config` |
 | `bee_logs` | logging | `logs` |
 | `bee_cache` | cache abstraction | `client/cache` |
 | `bee_session` | session management (Memory/Redis implemented; Cookie/Database planned) | `server/web/session` |
@@ -102,7 +107,7 @@ The framework is a set of independently usable crates; `bee_rust` is the single 
 They can also be depended on directly — for example, just an Elasticsearch client:
 
 ```toml
-bee_search = { version = "1.6.2", features = ["elasticsearch"] }
+bee_search = { version = "1.7.0", features = ["elasticsearch"] }
 ```
 
 ## Supported databases
@@ -144,7 +149,7 @@ cargo add bee_rust
 
 ```toml
 [dependencies]
-bee_rust = "1.6.2"
+bee_rust = "1.7.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -180,22 +185,27 @@ curl http://localhost:8080/api/v1/health    # OK
 
 ## Feature 开关
 
-`search`、`graph`、`tsdb` **不在默认的 `full` 里**，需要单独开启。
+`search`、`graph`、`tsdb` 已包含在默认 `full` 的 crate 集合中；各存储驱动仍需按需开启。
 
 | Feature | 拉起的子 crate | 说明 |
 |---------|---------------|------|
-| `full` *(默认)* | router, orm, kv, config, logs, cache, session, security, template | 一站式 |
+| `full` *(默认)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | 一站式 |
 | `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Web 核心：路由 + 控制器 + 过滤器链 |
 | `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + 连接池 + 迁移 + 关系 |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm 后端 | 通过 `bee_rust` 转发对应 `bee_orm` 后端（不在 `full` 内） |
 | `orm-chrono` / `orm-rust_decimal` | bee_orm 类型映射 | 通过 `bee_rust` 转发 `chrono` / `rust_decimal` 字段类型（不在 `full` 内） |
+| `kv-redis*` / `kv-memcached` | KV 存储驱动 | 通过 `bee_rust` 转发 `bee_kv` 的 `redis*` / `memcached` feature（不在 `full` 内） |
+| `cache-redis*` / `cache-memcache` | 缓存存储驱动 | 通过 `bee_rust` 转发 `bee_cache` 的 `redis*` / `memcache` feature（不在 `full` 内） |
+| `search-elasticsearch` / `search-opensearch` / `search-clickhouse` | 搜索驱动 | 通过 `bee_rust` 转发 `bee_search` feature（不在 `full` 内） |
+| `graph-neo4j` / `graph-nebulagraph` / `graph-arangodb` | 图数据库驱动 | 通过 `bee_rust` 转发 `bee_graph` feature（不在 `full` 内） |
+| `tsdb-influxdb` / `tsdb-iotdb` / `tsdb-questdb` | 时序数据库驱动 | 通过 `bee_rust` 转发 `bee_tsdb` feature（不在 `full` 内） |
 | `kv` | bee_kv | KV 统一抽象 |
 | `cache` | bee_cache, bee_config | 缓存抽象 |
 | `session` | bee_session, bee_cache | Session（Memory/Redis 已实现；Cookie/Database 规划中） |
-| `config` | bee_config | INI / YAML / ENV + 热更新 |
+| `config` | bee_config | INI（`[default]` + runmode 段覆盖）+ 热更新 |
 | `logs` | bee_logs | 多级日志 + tracing |
 | `template` | bee_template | tera 模板渲染 |
-| `security` | bee_router/security | 27 种攻击检测过滤器 |
+| `security` | bee_router/security | 32 种攻击检测过滤器 |
 | `search` | bee_search | Elasticsearch / OpenSearch / ClickHouse |
 | `graph` | bee_graph | Neo4j / NebulaGraph / ArangoDB |
 | `tsdb` | bee_tsdb | InfluxDB / Apache IoTDB / QuestDB |
@@ -203,7 +213,7 @@ curl http://localhost:8080/api/v1/health    # OK
 只想要最小核心（不拖 ORM、数据库驱动）：
 
 ```toml
-bee_rust = { version = "1.6.2", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.7.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## 子 Crate
@@ -213,9 +223,9 @@ bee_rust = { version = "1.6.2", default-features = false, features = ["router", 
 | Crate | 功能 | 对标 Beego |
 |-------|------|-----------|
 | `bee_rust` | 元 crate，统一入口 | — |
-| `bee_router` | 路由 + 控制器 + Context + 过滤器 + opt-in GET/HEAD 延迟预算 | `server/web`, `context` |
-| `bee_orm` | ORM + QuerySet + CRUD + 连接池 + 非破坏性迁移 + belongs_to/has_many 关系 + 必须带分片键的分片 | `client/orm` |
-| `bee_config` | 配置管理 + 热更新 | `client/config` |
+| `bee_router` | 路由 + 控制器 + Context + 过滤器 + 控制器挂载（`Router::context` / `ns.controller`）+ Cookie 选项 + opt-in GET/HEAD 延迟预算 | `server/web`, `context` |
+| `bee_orm` | ORM + QuerySet + CRUD + 连接池 + 非破坏性迁移 + `#[bee(index)]` / `#[bee(unique)]` + belongs_to/has_many 关系 + 必须带分片键的分片 | `client/orm` |
+| `bee_config` | 配置管理（INI `[default]` + runmode 段覆盖）+ 热更新 | `client/config` |
 | `bee_logs` | 日志 | `logs` |
 | `bee_cache` | 缓存抽象 | `client/cache` |
 | `bee_session` | Session 管理（Memory/Redis 已实现；Cookie/Database 规划中） | `server/web/session` |
@@ -229,7 +239,7 @@ bee_rust = { version = "1.6.2", default-features = false, features = ["router", 
 这些 crate 也可以单独依赖，例如只用一个 ES 客户端：
 
 ```toml
-bee_search = { version = "1.6.2", features = ["elasticsearch"] }
+bee_search = { version = "1.7.0", features = ["elasticsearch"] }
 ```
 
 ## 支持的数据库

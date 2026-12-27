@@ -87,7 +87,7 @@ bee_kv/             # تجريد موحد KV/Cache — Redis، Memcached
 bee_search/         # محرك بحث/تحليل — Elasticsearch + OpenSearch + ClickHouse
 bee_graph/          # قاعدة بيانات رسومية — Neo4j + NebulaGraph + ArangoDB
 bee_tsdb/           # قاعدة بيانات سلاسل زمنية — InfluxDB + Apache IoTDB + QuestDB
-bee_config/         # إدارة التكوين — INI/YAML/ENV + تحديث ساخن
+bee_config/         # إدارة التكوين — INI + تحديث ساخن
 bee_cache/          # تجريد التخزين المؤقت — Memory، Redis، Memcache
 bee_session/        # الجلسات — خلفيات Memory، Redis (مطبَّق) / Cookie، Database (مخطط لها)
 bee_logs/           # السجلات — سجلات متعددة المستويات + تكامل tracing
@@ -117,7 +117,7 @@ bee_cli/            # CLI — سقالات/توليد كود/تشغيل تطوي
   │  - param extract      │  │                 │  │                       │
   ├────────────────────────┤  ├────────────────┤  ├───────────────────────┤
   │ bee_template           │  │ bee_config     │  │ bee_logs              │
-  │  - template render     │  │  - INI/YAML/ENV│  │  - multi-level log    │
+  │  - template render     │  │  - INI         │  │  - multi-level log    │
   │  - HTML/JSON           │  │  - hot reload   │  │  - tracing integrate  │
   ├────────────────────────┤  ├────────────────┤  └───────────────────────┘
   │ bee_session            │  │ bee_cache      │
@@ -191,15 +191,15 @@ bee_rust   → جميع الـ crates أعلاه (re-export)
 
 - مخرجات الاستجابة: `ctx.json()` / `ctx.text()` / `ctx.html()`
 - إعادة التوجيه / المقاطعة: `ctx.redirect()` / `ctx.abort()`
-- الجلسة والمعاملات: `ctx.session` / `ctx.params`
+- الجلسة والمعاملات: `ctx.session` / `ctx.session_mut()`
 - ميزانية الكمون (اختيارية): يمنح `Router::latency(LatencyConfig::new(cache))` طلبات GET/HEAD ميزانية إجمالية افتراضية قدرها 6 ms (4 ms للمعالج + 2 ms احتياطي للرجوع إلى التخزين المؤقت)؛ تُخزَّن الاستجابات العامة مؤقتًا وتُعاد عند انتهاء المهلة مع `X-Bee-Cache: stale`، وإلا يُرجع الطلب 504. تحتفظ عمليات الكتابة بمهلة 30 s؛ ويكشف `LatencyStats` عن P50/P99.
 
 ### كشف الأمان (feature: `security`)
 
-فلتر كشف الهجمات مبني على [security-rust](https://crates.io/crates/security-rust)، يغطي 27 نوعًا من الهجمات مثل XSS و SQL Injection و Command Injection و SSRF، يُفعّل بسطر واحد:
+فلتر كشف الهجمات مبني على [security-rust](https://crates.io/crates/security-rust)، يغطي 32 نوعًا من الهجمات مثل XSS و SQL Injection و Command Injection و SSRF، يُفعّل بسطر واحد:
 
 ```rust
-let security = SecurityFilter::new();  // تفعيل أدوات الكشف الـ 27 كلها
+let security = SecurityFilter::new();  // تفعيل أدوات الكشف الـ 32 كلها
 ```
 
 ### ORM (bee_orm)
@@ -208,7 +208,7 @@ let security = SecurityFilter::new();  // تفعيل أدوات الكشف ال�
 
 ### إدارة التكوين (bee_config)
 
-ماكرو الاشتقاق `#[derive(Config)]`، يدعم تحميل INI / YAML / ENV والتحديث الساخن.
+ماكرو الاشتقاق `#[derive(Config)]`، يدعم تحميل INI والتحديث الساخن.
 
 ### محركات التخزين
 
@@ -265,7 +265,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.6.2", features = ["full"] }
+bee_rust = { version = "1.7.0", features = ["full"] }
 ```
 
 ## ملاحظات تقنية
@@ -314,23 +314,23 @@ bee_rust = { version = "1.6.2", features = ["full"] }
 
 ### تغطية الاختبارات
 
-475 اختبارًا ناجحًا في المستودع كله:
+492 اختبارًا ناجحًا في المستودع كله:
 
 | Crate | عدد الاختبارات |
 |-------|--------|
-| bee_config | 8 |
-| bee_cache | 27 |
+| bee_config | 10 |
+| bee_cache | 28 |
 | bee_template | 2 |
 | bee_logs | 3 |
-| bee_kv | 46 |
-| bee_search | 21 |
-| bee_graph | 19 |
-| bee_tsdb | 19 |
-| bee_orm | 211 |
-| bee_orm_macro | 26 |
-| bee_session | 2 |
-| bee_router | 61 |
-| bee_cli | 30 |
+| bee_kv | 37 |
+| bee_search | 23 |
+| bee_graph | 21 |
+| bee_tsdb | 21 |
+| bee_orm | 221 |
+| bee_orm_macro | 27 |
+| bee_session | 3 |
+| bee_router | 65 |
+| bee_cli | 31 |
 
 ## نداء دعم
 

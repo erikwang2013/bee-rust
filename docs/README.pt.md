@@ -87,7 +87,7 @@ bee_kv/             # Abstração unificada KV/Cache — Redis / Memcached
 bee_search/         # Mecanismo de busca/análise — Elasticsearch + OpenSearch + ClickHouse
 bee_graph/          # Banco de dados de grafos — Neo4j + NebulaGraph + ArangoDB
 bee_tsdb/           # Banco de dados de séries temporais — InfluxDB + Apache IoTDB + QuestDB
-bee_config/         # Gerenciamento de configuração — INI/YAML/ENV + hot reload
+bee_config/         # Gerenciamento de configuração — INI + hot reload
 bee_cache/          # Abstração de cache — Memory / Redis / Memcache
 bee_session/        # Session — backends Memory, Redis (implementado) / Cookie, Database (planejado)
 bee_logs/           # Logs — log em múltiplos níveis + integração com tracing
@@ -117,7 +117,7 @@ bee_cli/            # CLI — scaffolding/geração de código/execução de des
   │  - param extract      │  │                 │  │                       │
   ├────────────────────────┤  ├────────────────┤  ├───────────────────────┤
   │ bee_template           │  │ bee_config     │  │ bee_logs              │
-  │  - template render     │  │  - INI/YAML/ENV│  │  - multi-level log    │
+  │  - template render     │  │  - INI         │  │  - multi-level log    │
   │  - HTML/JSON           │  │  - hot reload   │  │  - tracing integrate  │
   ├────────────────────────┤  ├────────────────┤  └───────────────────────┘
   │ bee_session            │  │ bee_cache      │
@@ -191,15 +191,15 @@ Controladores MVC: o trait `Controller` + `Context`, com suporte a namespaces de
 
 - Saída de resposta: `ctx.json()` / `ctx.text()` / `ctx.html()`
 - Redirecionamento / interrupção: `ctx.redirect()` / `ctx.abort()`
-- Sessão e parâmetros: `ctx.session` / `ctx.params`
+- Sessão e parâmetros: `ctx.session` / `ctx.session_mut()`
 - Orçamento de latência (opcional): `Router::latency(LatencyConfig::new(cache))` concede a GET/HEAD um orçamento total padrão de 6 ms (4 ms de handler + 2 ms de reserva de fallback de cache); respostas públicas são armazenadas em cache e reproduzidas no timeout com `X-Bee-Cache: stale`, ou a requisição retorna 504. Escritas mantêm o timeout de 30 s; `LatencyStats` expõe P50/P99.
 
 ### Detecção de segurança (feature `security`)
 
-Filtro de detecção de ataques baseado em [security-rust](https://crates.io/crates/security-rust), cobrindo 27 tipos de ataque, incluindo XSS, injeção de SQL, injeção de comandos e SSRF, ativado com uma linha:
+Filtro de detecção de ataques baseado em [security-rust](https://crates.io/crates/security-rust), cobrindo 32 tipos de ataque, incluindo XSS, injeção de SQL, injeção de comandos e SSRF, ativado com uma linha:
 
 ```rust
-let security = SecurityFilter::new();  // todos os 27 detectores ativados
+let security = SecurityFilter::new();  // todos os 32 detectores ativados
 ```
 
 ### ORM (bee_orm)
@@ -208,7 +208,7 @@ Macro derivada `#[derive(Model)]` (com `#[bee(table / column / pk / auto / ignor
 
 ### Gerenciamento de configuração (bee_config)
 
-Macro derivada `#[derive(Config)]`, com suporte a carregamento de INI / YAML / ENV e hot reload.
+Macro derivada `#[derive(Config)]`, com suporte a carregamento de INI e hot reload.
 
 ### Mecanismos de armazenamento
 
@@ -265,7 +265,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.6.2", features = ["full"] }
+bee_rust = { version = "1.7.0", features = ["full"] }
 ```
 
 ## Notas técnicas
@@ -314,23 +314,23 @@ bee_rust = { version = "1.6.2", features = ["full"] }
 
 ### Cobertura de testes
 
-Os 475 testes de todo o repositório passam:
+Os 492 testes de todo o repositório passam:
 
 | Crate | Número de testes |
 |-------|--------|
-| bee_config | 8 |
-| bee_cache | 27 |
+| bee_config | 10 |
+| bee_cache | 28 |
 | bee_template | 2 |
 | bee_logs | 3 |
-| bee_kv | 46 |
-| bee_search | 21 |
-| bee_graph | 19 |
-| bee_tsdb | 19 |
-| bee_orm | 211 |
-| bee_orm_macro | 26 |
-| bee_session | 2 |
-| bee_router | 61 |
-| bee_cli | 30 |
+| bee_kv | 37 |
+| bee_search | 23 |
+| bee_graph | 21 |
+| bee_tsdb | 21 |
+| bee_orm | 221 |
+| bee_orm_macro | 27 |
+| bee_session | 3 |
+| bee_router | 65 |
+| bee_cli | 31 |
 
 ## Apoie o projeto
 

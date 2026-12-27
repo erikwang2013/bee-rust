@@ -17,7 +17,7 @@ cargo add bee_rust
 
 ```toml
 [dependencies]
-bee_rust = "1.6.2"
+bee_rust = "1.7.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -53,11 +53,11 @@ curl http://localhost:8080/api/v1/health    # OK
 
 ## feature ফ্ল্যাগ
 
-`search`, `graph` ও `tsdb` ডিফল্ট `full`-এ **নেই** — এগুলো আলাদা করে চালু করুন।
+`search`, `graph` ও `tsdb` এখন ডিফল্ট `full` সেটের অংশ; তাদের স্টোরেজ ড্রাইভার এখনও feature অনুযায়ী চালু করতে হবে।
 
 | Feature | যা যুক্ত করে | বিবরণ |
 |---------|-----------|-------|
-| `full` *(ডিফল্ট)* | router, orm, kv, config, logs, cache, session, security, template | সব একসাথে |
+| `full` *(ডিফল্ট)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | সব একসাথে |
 | `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Web কোর: রাউটিং + কন্ট্রোলার + ফিল্টার চেইন |
 | `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + পুল + মাইগ্রেশন + রিলেশন |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | `bee_rust`-এর মাধ্যমে `bee_orm` ব্যাকএন্ড ফরওয়ার্ড করে (`full`-এ নেই) |
@@ -65,7 +65,7 @@ curl http://localhost:8080/api/v1/health    # OK
 | `kv` | bee_kv | KV বিমূর্তন |
 | `cache` | bee_cache, bee_config | ক্যাশে বিমূর্তন |
 | `session` | bee_session, bee_cache | সেশন (Memory/Redis বাস্তবায়িত; Cookie/Database পরিকল্পনাধীন) |
-| `config` | bee_config | INI / YAML / ENV + হট রিলোড |
+| `config` | bee_config | INI + হট রিলোড |
 | `logs` | bee_logs | স্তরভিত্তিক লগিং + tracing |
 | `template` | bee_template | tera টেমপ্লেট |
 | `security` | bee_router/security | ২৭ ধরনের আক্রমণ শনাক্তকরণ ফিল্টার |
@@ -76,7 +76,7 @@ curl http://localhost:8080/api/v1/health    # OK
 সর্বনিম্ন কোর (ORM ও ডেটাবেস ড্রাইভার ছাড়া)：
 
 ```toml
-bee_rust = { version = "1.6.2", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.7.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## সাব-ক্রেট
@@ -102,7 +102,7 @@ bee_rust = { version = "1.6.2", default-features = false, features = ["router", 
 এগুলো আলাদাভাবেও নির্ভরতা করা যায় — যেমন শুধু একটি Elasticsearch ক্লায়েন্ট：
 
 ```toml
-bee_search = { version = "1.6.2", features = ["elasticsearch"] }
+bee_search = { version = "1.7.0", features = ["elasticsearch"] }
 ```
 
 ## সমর্থিত ডেটাবেস

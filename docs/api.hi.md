@@ -27,6 +27,29 @@ impl Controller for UserController {
 }
 ```
 
+### राउटर पर कंट्रोलर माउंट करना
+
+`Router::context(ContextConfig::new(cache, templates))` से पाइपलाइन संसाधन देकर `ns.controller(path, ctrl)` से कंट्रोलर (सभी HTTP मेथड) माउंट करें; हर अनुरोध में Session रिस्टोर, फ़िल्टर, `prepare` / `handle` / `finish`, Session सेव / `Set-Cookie` चलते हैं। `ContextConfig` में TTL, फ़िल्टर और `CookieOptions` (`Secure` / `SameSite` / `Path`) हैं।
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::MemoryCache;
+use bee_template::TemplateEngine;
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let templates = Arc::new(TemplateEngine::new(std::path::Path::new("templates"))?);
+let config = ContextConfig::new(cache, templates)
+    .ttl(Duration::from_secs(3600))
+    .filter(SecurityFilter::new())
+    .cookie_options(CookieOptions { path: "/".into(), same_site: SameSite::Lax, secure: true });
+let app = Router::new()
+    .context(config)
+    .ns("/api/v1", |ns| ns.controller("/users", UserController))
+    .build();
+```
+
+
 ### रूट रजिस्ट्रेशन
 
 ```rust
@@ -86,7 +109,6 @@ let app = Router::new()
 - `ctx.redirect()` — रीडायरेक्ट
 - `ctx.abort()` — अनुरोध रोकना
 - `ctx.session` — सत्र तक पहुँच
-- `ctx.params` — पाथ पैरामीटर
 
 ### लेटेंसी बजट और कैश फ़ॉलबैक
 
@@ -121,12 +143,12 @@ async fn feed() -> impl IntoResponse {
 
 ## सुरक्षा जाँच (`security` feature)
 
-[security-rust](https://crates.io/crates/security-rust) पर आधारित हमला-पता लगाने वाला फ़िल्टर, जो XSS, SQL इंजेक्शन, कमांड इंजेक्शन, SSRF आदि 27 प्रकार के हमलों को कवर करता है:
+[security-rust](https://crates.io/crates/security-rust) पर आधारित हमला-पता लगाने वाला फ़िल्टर, जो XSS, SQL इंजेक्शन, कमांड इंजेक्शन, SSRF आदि 32 प्रकार के हमलों को कवर करता है:
 
 ```rust
 use bee_rust::prelude::*;
 
-let security = SecurityFilter::new();  // सभी 27 डिटेक्टर चालू
+let security = SecurityFilter::new();  // सभी 32 डिटेक्टर चालू
 ```
 
 `Cargo.toml` में सक्षम करें:
@@ -220,6 +242,10 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
 > लिखने के दो रूप: `insert()` प्रभावित पंक्तियाँ (`u64`) लौटाता है; `create()` सम्मिलित करके पंक्ति दोबारा पढ़ता है और `auto` प्राइमरी कुंजी / डिफ़ॉल्ट भरा इंस्टेंस लौटाता है (दोबारा न पढ़ पाने पर `NotFound`) — कुंजी चाहिए तो सीधे `create()` (नीचे m2m उदाहरण)।
 
 > माइग्रेशन अब उपलब्ध हैं: `bee_orm::migrate` (`create_table` / `add_missing_columns` / `sync`) डायलेक्ट के अनुसार DDL बनाता है — तालिकाएँ बनाता और छूटे कॉलम जोड़ता है, कभी हटाता या बदलता नहीं। संबंध पढ़ने के लिए `belongs_to`, has_many (`children*`) और many-to-many (`m2m`) उपलब्ध हैं। `#[bee(fk = …)]` FK DDL बनाता है: postgres और sqlite (bundled बिल्ड) इसे लागू करते हैं, और mysql टेबल-स्तरीय फ़ॉरेन की opt-in से चालू कर सकता है (नीचे)।
+>
+> इंडेक्स: `#[bee(index)]` / `#[bee(unique)]` `Model::indexes()` से `IndexDef` देते हैं; `create_table` / `sync` / `add_missing_columns` `{table}_{column}_idx` / `_uniq` बनाते हैं (SQLite/Postgres `IF NOT EXISTS`, MySQL `information_schema.statistics`).
+>
+> सुरक्षा: `order_by` `column [ASC|DESC]` जाँचता है; `filter_contains` `%`/`_`/`!` एस्केप करता है (`ESCAPE '!'`); निष्पादन `LIMIT`/`OFFSET` बाइंड करता है; SQLite `busy_timeout=5s` + WAL; Postgres असमर्थित प्रकार/डिकोड विफलता पर `QueryError` देता है।
 
 ### अनेक-से-अनेक (`m2m`)
 
@@ -362,8 +388,10 @@ let rows = db.query("SELECT ...", &[]).await?;
 ## कॉन्फ़िगरेशन प्रबंधन (bee_config)
 
 ```rust
-#[derive(Config)]
-#[config(file = "conf/app.conf")]
+use bee_config::{Config, ConfigSource};
+
+#[derive(serde::Deserialize, Config)]
+#[config(crate = "bee_rust::bee_config")]  // omit if bee_config is a direct dependency
 struct AppConfig {
     app_name: String,
     http_port: u16,
@@ -372,6 +400,8 @@ struct AppConfig {
 
 let cfg = AppConfig::load("conf/app.conf")?;
 ```
+
+> INI लोडिंग `[default]` पढ़ती है और `BEE_RUNMODE` या `[default]` के `runmode` से चुने गए सेक्शन (`[dev]` / `[prod]`) से ओवरराइड करती है; `#[config(crate = "…")]` पुनः-निर्यात पथ हल करता है।
 
 ## स्टोरेज इंजन
 
@@ -424,15 +454,20 @@ use bee_search::SearchEngine;
 use bee_search::elasticsearch::Elasticsearch;   // feature `elasticsearch` आवश्यक
 let engine = Elasticsearch::new("http://localhost:9200");   // सिंक्रोनस कंस्ट्रक्टर (`?` के बिना)
 let result = engine.search("my_index", serde_json::json!({"query": {"match_all": {}}})).await?;
+let page = engine.search_scroll("my_index", serde_json::json!({"query": {"match_all": {}}}), "5m").await?;
+if let Some(scroll_id) = page.scroll_id {
+    let next = engine.scroll(scroll_id).await?;
+}
 ```
 
-> बाकी ड्राइवर भी इसी तरह काम करते हैं और opt-in हैं: `opensearch`, `clickhouse` (समान नाम वाले feature)।
+> बाकी ड्राइवर भी इसी तरह काम करते हैं और opt-in हैं: `opensearch`, `clickhouse` (समान नाम वाले feature)। `search_scroll` / `scroll` Elasticsearch और OpenSearch में समर्थित हैं; ClickHouse में स्क्रॉल कर्सर नहीं है।
 
 **ग्राफ़ डेटाबेस (कार्यान्वित, opt-in):**
 ```rust
 use bee_graph::{GraphDB, Vertex};
 use bee_graph::neo4j::Neo4j;   // feature `neo4j` आवश्यक
-let db = Neo4j::new("http://localhost:7474");   // सिंक्रोनस कंस्ट्रक्टर (`?` के बिना)
+let db = Neo4j::new("http://localhost:7474")
+    .with_basic_auth("neo4j", "password");   // सिंक्रोनस कंस्ट्रक्टर (`?` के बिना)
 let v = db.add_vertex(Vertex {
     id: "p1".into(),
     label: "Person".into(),
@@ -440,13 +475,14 @@ let v = db.add_vertex(Vertex {
 }).await?;
 ```
 
-> बाकी ड्राइवर भी इसी तरह काम करते हैं और opt-in हैं: `nebulagraph`, `arangodb` (समान नाम वाले feature)।
+> बाकी ड्राइवर भी इसी तरह काम करते हैं और opt-in हैं: `nebulagraph`, `arangodb` (समान नाम वाले feature)। Neo4j और ArangoDB प्रमाणीकृत सर्वर के लिए `.with_basic_auth(user, pass)` समर्थित करते हैं।
 
 **टाइम-सीरीज़ डेटाबेस (कार्यान्वित, opt-in):**
 ```rust
 use bee_tsdb::{Point, TimeSeriesDB};
 use bee_tsdb::influxdb::InfluxDB;   // feature `influxdb` आवश्यक
-let tsdb = InfluxDB::new("http://localhost:8086");   // सिंक्रोनस कंस्ट्रक्टर (`?` के बिना)
+let tsdb = InfluxDB::new("http://localhost:8086")
+    .with_token("my-api-token");   // सिंक्रोनस कंस्ट्रक्टर (`?` के बिना)
 tsdb.write_point(Point {
     measurement: "cpu".into(),
     tags: [("host".to_string(), "srv1".to_string())].into_iter().collect(),
@@ -455,7 +491,7 @@ tsdb.write_point(Point {
 }).await?;
 ```
 
-> बाकी ड्राइवर भी इसी तरह काम करते हैं और opt-in हैं: `iotdb`, `questdb` (समान नाम वाले feature)।
+> बाकी ड्राइवर भी इसी तरह काम करते हैं और opt-in हैं: `iotdb`, `questdb` (समान नाम वाले feature)। `InfluxDB` `.with_token(token)` से v2 API टोकन भेजता है; QuestDB `write_batch` में हर बैच के measurement/कॉलम समान होने चाहिए (वरना `WriteError`)।
 
 ## Session
 

@@ -18,6 +18,7 @@ pub struct Tag {
 pub struct Link {
     #[bee(pk, auto)]
     pub id: i64,
+    #[bee(unique)]
     pub code: String,
     pub url: String,
     #[bee(auto_now_add)]

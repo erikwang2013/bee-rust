@@ -87,7 +87,7 @@ bee_kv/             # KV/Cache 통합 추상화 — Redis / Memcached
 bee_search/         # 검색/분석 엔진 — Elasticsearch + OpenSearch + ClickHouse
 bee_graph/          # 그래프 데이터베이스 — Neo4j + NebulaGraph + ArangoDB
 bee_tsdb/           # 시계열 데이터베이스 — InfluxDB + Apache IoTDB + QuestDB
-bee_config/         # 설정 관리 — INI/YAML/ENV + 핫 리로드
+bee_config/         # 설정 관리 — INI + 핫 리로드
 bee_cache/          # 캐시 추상화 — Memory / Redis / Memcache
 bee_session/        # Session — Memory, Redis (구현됨) / Cookie, Database (계획 중) 백엔드
 bee_logs/           # 로그 — 다중 레벨 로그 + tracing 통합
@@ -117,7 +117,7 @@ bee_cli/            # CLI — 스캐폴딩/코드 생성/개발 실행/패키징
   │  - param extract      │  │                 │  │                       │
   ├────────────────────────┤  ├────────────────┤  ├───────────────────────┤
   │ bee_template           │  │ bee_config     │  │ bee_logs              │
-  │  - template render     │  │  - INI/YAML/ENV│  │  - multi-level log    │
+  │  - template render     │  │  - INI         │  │  - multi-level log    │
   │  - HTML/JSON           │  │  - hot reload   │  │  - tracing integrate  │
   ├────────────────────────┤  ├────────────────┤  └───────────────────────┘
   │ bee_session            │  │ bee_cache      │
@@ -191,15 +191,15 @@ MVC 컨트롤러: `Controller` trait + `Context`, 라우팅 네임스페이스, 
 
 - 응답 출력: `ctx.json()` / `ctx.text()` / `ctx.html()`
 - 리다이렉트 / 중단: `ctx.redirect()` / `ctx.abort()`
-- 세션과 파라미터: `ctx.session` / `ctx.params`
+- 세션과 파라미터: `ctx.session` / `ctx.session_mut()`
 - 지연 시간 예산(옵트인): `Router::latency(LatencyConfig::new(cache))`는 GET/HEAD에 기본 6 ms 총 예산(핸들러 4 ms + 캐시 폴백 예비 2 ms)을 부여합니다. 공개 응답은 캐시되어 타임아웃 시 `X-Bee-Cache: stale`과 함께 재전송되거나, 요청이 504를 반환합니다. 쓰기 작업은 30 s 타임아웃을 유지하며, `LatencyStats`는 P50/P99를 노출합니다.
 
 ### 보안 감지 (`security` feature)
 
-[security-rust](https://crates.io/crates/security-rust) 기반의 공격 감지 필터로, XSS, SQL 인젝션, 명령어 인젝션, SSRF 등 27가지 공격 유형을 다루며 한 줄로 켤 수 있습니다:
+[security-rust](https://crates.io/crates/security-rust) 기반의 공격 감지 필터로, XSS, SQL 인젝션, 명령어 인젝션, SSRF 등 32가지 공격 유형을 다루며 한 줄로 켤 수 있습니다:
 
 ```rust
-let security = SecurityFilter::new();  // 27개 탐지기 모두 켜짐
+let security = SecurityFilter::new();  // 32개 탐지기 모두 켜짐
 ```
 
 ### ORM (bee_orm)
@@ -208,7 +208,7 @@ let security = SecurityFilter::new();  // 27개 탐지기 모두 켜짐
 
 ### 설정 관리 (bee_config)
 
-`#[derive(Config)]` 파생 매크로, INI / YAML / ENV 로드와 핫 리로드 지원.
+`#[derive(Config)]` 파생 매크로, INI 로드와 핫 리로드 지원.
 
 ### 스토리지 엔진
 
@@ -265,7 +265,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.6.2", features = ["full"] }
+bee_rust = { version = "1.7.0", features = ["full"] }
 ```
 
 ## 기술 설명
@@ -314,23 +314,23 @@ bee_rust = { version = "1.6.2", features = ["full"] }
 
 ### 테스트 커버리지
 
-전체 저장소의 475개 테스트 통과:
+전체 저장소의 492개 테스트 통과:
 
 | Crate | 테스트 수 |
 |-------|--------|
-| bee_config | 8 |
-| bee_cache | 27 |
+| bee_config | 10 |
+| bee_cache | 28 |
 | bee_template | 2 |
 | bee_logs | 3 |
-| bee_kv | 46 |
-| bee_search | 21 |
-| bee_graph | 19 |
-| bee_tsdb | 19 |
-| bee_orm | 211 |
-| bee_orm_macro | 26 |
-| bee_session | 2 |
-| bee_router | 61 |
-| bee_cli | 30 |
+| bee_kv | 37 |
+| bee_search | 23 |
+| bee_graph | 21 |
+| bee_tsdb | 21 |
+| bee_orm | 221 |
+| bee_orm_macro | 27 |
+| bee_session | 3 |
+| bee_router | 65 |
+| bee_cli | 31 |
 
 ## 지원 환영
 

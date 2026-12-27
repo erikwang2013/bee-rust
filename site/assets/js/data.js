@@ -34,6 +34,26 @@ window.BeeData = {
       version: '1.3', date: '2026-10', pet: 'knocking',
       zh: { title: '硬化与收敛', desc: '单后端特性矩阵修复、security-rust 4（32 个检测器）、重复实现合并与死依赖清理。' },
       en: { title: 'Hardening', desc: 'Single-backend feature matrix fixed, security-rust 4 with 32 detectors, duplicate implementations merged, dead dependencies removed.' }
+    },
+    {
+      version: '1.4', date: '2026-10', pet: 'joy',
+      zh: { title: '分片与 Redis 连接池', desc: 'ShardedPools + HashRouter 分库分表、真实 Redis deadpool 连接池与 RedisLock 分布式锁。' },
+      en: { title: 'Sharding and Redis pools', desc: 'ShardedPools + HashRouter for databases and tables, a real deadpool Redis pool, and the RedisLock distributed lock.' }
+    },
+    {
+      version: '1.5', date: '2026-10', pet: 'knocking',
+      zh: { title: 'MySQL 兼容矩阵', desc: 'MySQL 5.7 / 8.0 / 8.4 / 9.x 与 MariaDB 10.11+ 集成测试，Model::create 回读加速。' },
+      en: { title: 'MySQL compatibility matrix', desc: 'Integration tests across MySQL 5.7 / 8.0 / 8.4 / 9.x and MariaDB 10.11+, plus a faster Model::create read-back.' }
+    },
+    {
+      version: '1.6', date: '2026-10', pet: 'cute',
+      zh: { title: '延迟预算与 Redis HA', desc: 'Router::latency 6ms GET/HEAD 预算与过期缓存兜底，分片易用性、Redis Sentinel / Cluster 后端与连接池观测。' },
+      en: { title: 'Latency budget and Redis HA', desc: 'Router::latency 6ms GET/HEAD budget with stale-cache fallback, sharding ergonomics, Redis Sentinel / Cluster backends, and pool observability.' }
+    },
+    {
+      version: '1.7', date: '2026-12', pet: 'smile',
+      zh: { title: 'MVC 管线与安全加固', desc: '控制器/过滤器/Session 管线接入路由，ORM 索引/唯一约束，SQLite WAL，会话键隔离、开放重定向封堵、HTTP 驱动认证与共享 Redis/Memcache 连接层。' },
+      en: { title: 'MVC pipeline and hardening', desc: 'Controller/Filter/Session pipeline wired to the router, ORM indexes and unique constraints, SQLite WAL, session key isolation, open-redirect fix, HTTP driver auth, and shared Redis/Memcache plumbing.' }
     }
   ]
 };

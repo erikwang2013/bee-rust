@@ -4,6 +4,25 @@
 
 > الإصدارات: ما دام المشروع في 1.x، قد تتضمّن الإصدارات الثانوية تغييرات كاسرة للـ API؛ ثبّت إصدارًا محدّدًا إذا كنت تطابق `OrmError` بشكل شامل. راجع 1.3.0 و1.6.0.
 
+## [1.7.0] — 2026-12-27
+
+### أُضيف
+- `bee_router`: أصبح خط MVC قابلاً للتركيب على الموجّه — `Router::context(ContextConfig::new(cache, templates))` مع `ns.controller(path, ctrl)` يشغّل استعادة الجلسة والفلاتر و`prepare` / `handle` / `finish` وحفظ الجلسة و`Set-Cookie` لكل طرق HTTP. يحمل `ContextConfig` مدة الجلسة والفلاتر و`CookieOptions` (`Secure` / `SameSite` / `Path`).
+- `bee_orm`: `#[bee(index)]` / `#[bee(unique)]` ينتجان بيانات `IndexDef` عبر `Model::indexes()`؛ و`migrate` ينشئ فهارس `{table}_{column}_idx` / `_uniq` (SQLite/Postgres بـ `IF NOT EXISTS`، وMySQL عبر `information_schema.statistics`).
+- `bee_config`: تحميل INI يضيف قسم runmode (`BEE_RUNMODE` أو مفتاح `runmode` في `[default]` يختار `[dev]` / `[prod]`)؛ `#[config(crate = "…")]`؛ الكود المولّد يستخدم `serde_json` المُعاد تصديره.
+- `bee_search`: `search_scroll` و`SearchResult::scroll_id` لمؤشرات Elasticsearch/OpenSearch؛ `InfluxDB::with_token` و`Neo4j::with_basic_auth` و`ArangoDB::with_basic_auth` للخوادم التي تتطلب مصادقة.
+- `bee_rust`: تمرير features لكل مخزن (`kv-*`، `cache-*`، `search-*`، `graph-*`، `tsdb-*`)؛ `full` أصبح يشمل حزم `search` و`graph` و`tsdb`.
+
+### الأمان
+- `bee_session`: مفاتيح الجلسة أصبحت داخل نطاق (`bee:sess:{id}`)؛ `bee_router`: `is_safe_redirect_url` يرفض الشرطة المائلة العكسية ويغلق ثغرة `/\evil.com`.
+- `bee_orm`: `order_by` يتحقق من `column [ASC|DESC]`، و`filter_contains` يهرّب `%`/`_`/`!` (`ESCAPE '!'`)، وPostgres يعيد `QueryError` للأنواع غير المدعومة أو فشل الفك بدلاً من `NULL`؛ وClickHouse يهرّب المعرّفات بالعلامة العكسية.
+
+### تغيّر
+- كوكي جلسة منتهية لم يعد يحفظ جلسة فارغة؛ `MemoryCache` ينظف المنتهية كل 256 كتابة؛ مجمعات SQLite للملفات تضبط `busy_timeout=5s` + WAL؛ `QuerySet` يربط `LIMIT`/`OFFSET` كمعاملات؛ QuestDB `write_batch` يرفض المخططات المختلطة؛ مفتاح كاش الاستجابة في latency أصبح 128 بت؛ `bee_cli run --watch` ينهي مجموعة العمليات كاملة؛ كود اتصال Redis/Memcache المشترك في `bee_cache::shared` ويستخدمه `bee_kv`.
+
+### قيود
+- أُضيف حقل `scroll_id` إلى `SearchResult`؛ الأنواع غير المدعومة في Postgres (المصفوفات، `uuid`…) تعيد خطأ الآن؛ `full` يشمل حزم search/graph/tsdb لكن المشغلات تبقى opt-in؛ الإعدادات تقرأ INI فقط (بدون YAML/ENV/toml).
+
 ## [1.6.2] — 2026-11-04
 
 ### الأمان

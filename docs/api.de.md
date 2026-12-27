@@ -27,6 +27,29 @@ impl Controller for UserController {
 }
 ```
 
+### Controller am Router mounten
+
+Der Router bekommt seine Pipeline-Ressourcen über `Router::context(ContextConfig::new(cache, templates))`; `ns.controller(path, ctrl)` mountet den Controller (alle HTTP-Methoden) und führt Session-Wiederherstellung, Filter, `prepare` / `handle` / `finish` sowie Session-Speichern / `Set-Cookie` aus. `ContextConfig` trägt TTL, Filter und `CookieOptions` (`Secure` / `SameSite` / `Path`).
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::MemoryCache;
+use bee_template::TemplateEngine;
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let templates = Arc::new(TemplateEngine::new(std::path::Path::new("templates"))?);
+let config = ContextConfig::new(cache, templates)
+    .ttl(Duration::from_secs(3600))
+    .filter(SecurityFilter::new())
+    .cookie_options(CookieOptions { path: "/".into(), same_site: SameSite::Lax, secure: true });
+let app = Router::new()
+    .context(config)
+    .ns("/api/v1", |ns| ns.controller("/users", UserController))
+    .build();
+```
+
+
 ### Routenregistrierung
 
 ```rust
@@ -86,7 +109,6 @@ let app = Router::new()
 - `ctx.redirect()` — Weiterleitung
 - `ctx.abort()` — Anfrage abbrechen
 - `ctx.session` — Session-Zugriff
-- `ctx.params` — Pfadparameter
 
 ### Latenzbudget und Cache-Fallback
 
@@ -121,12 +143,12 @@ Cache-Vertrag:
 
 ## Sicherheitserkennung (`security`-Feature)
 
-Ein auf [security-rust](https://crates.io/crates/security-rust) basierender Angriffserkennungs-Filter, der 27 Angriffstypen wie XSS, SQL-Injection, Command-Injection und SSRF abdeckt:
+Ein auf [security-rust](https://crates.io/crates/security-rust) basierender Angriffserkennungs-Filter, der 32 Angriffstypen wie XSS, SQL-Injection, Command-Injection und SSRF abdeckt:
 
 ```rust
 use bee_rust::prelude::*;
 
-let security = SecurityFilter::new();  // alle 27 Detektoren aktiv
+let security = SecurityFilter::new();  // alle 32 Detektoren aktiv
 ```
 
 In `Cargo.toml` aktivieren:
@@ -220,6 +242,10 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
 > Zwei Schreibformen: `insert()` liefert die betroffenen Zeilen (`u64`); `create()` fügt ein und liest die Zeile zurück — die Instanz kommt mit gefülltem `auto`-Primärschlüssel / Defaults zurück (`NotFound`, wenn nicht rücklesbar) — für alles, was den Schlüssel braucht, direkt `create()` nehmen (siehe m2m-Beispiel unten).
 
 > Migrationen sind verfügbar: `bee_orm::migrate` (`create_table` / `add_missing_columns` / `sync`) erzeugt dialektgerechtes DDL — Tabellen anlegen und fehlende Spalten ergänzen, niemals löschen oder ändern. Beziehungs-Leseabfragen umfassen `belongs_to`, has_many (`children*`) und many-to-many (`m2m`). `#[bee(fk = …)]` erzeugt FK-DDL: postgres und sqlite (bundled-Build) erzwingen den Fremdschlüssel, mysql kann Tabellen-Fremdschlüssel per Opt-in aktivieren (siehe unten).
+>
+> Indizes: `#[bee(index)]` / `#[bee(unique)]` erzeugen `IndexDef` über `Model::indexes()`; `create_table` / `sync` / `add_missing_columns` legen `{table}_{column}_idx` / `_uniq` an (SQLite/Postgres `IF NOT EXISTS`, MySQL `information_schema.statistics`).
+>
+> Sicherheit: `order_by` prüft `column [ASC|DESC]`; `filter_contains` escapet `%`/`_`/`!` (`ESCAPE '!'`); die Ausführung bindet `LIMIT`/`OFFSET`; SQLite setzt `busy_timeout=5s` + WAL; Postgres meldet nicht unterstützte Typen/Dekodierfehler als `QueryError`.
 
 ### Many-to-many (`m2m`)
 
@@ -362,8 +388,10 @@ let rows = db.query("SELECT ...", &[]).await?;
 ## Konfigurationsverwaltung (bee_config)
 
 ```rust
-#[derive(Config)]
-#[config(file = "conf/app.conf")]
+use bee_config::{Config, ConfigSource};
+
+#[derive(serde::Deserialize, Config)]
+#[config(crate = "bee_rust::bee_config")]  // omit if bee_config is a direct dependency
 struct AppConfig {
     app_name: String,
     http_port: u16,
@@ -372,6 +400,8 @@ struct AppConfig {
 
 let cfg = AppConfig::load("conf/app.conf")?;
 ```
+
+> INI-Laden liest `[default]` und überschreibt mit dem Abschnitt, den `BEE_RUNMODE` oder `runmode` in `[default]` wählt (`[dev]` / `[prod]`); `#[config(crate = "…")]` löst den Derive über einen Re-Export auf.
 
 ## Speicher-Engines
 
@@ -424,15 +454,20 @@ use bee_search::SearchEngine;
 use bee_search::elasticsearch::Elasticsearch;   // benötigt Feature `elasticsearch`
 let engine = Elasticsearch::new("http://localhost:9200");   // synchroner Konstruktor (kein `?`)
 let result = engine.search("my_index", serde_json::json!({"query": {"match_all": {}}})).await?;
+let page = engine.search_scroll("my_index", serde_json::json!({"query": {"match_all": {}}}), "5m").await?;
+if let Some(scroll_id) = page.scroll_id {
+    let next = engine.scroll(scroll_id).await?;
+}
 ```
 
-> Die übrigen Treiber funktionieren genauso und sind ebenfalls opt-in: `opensearch`, `clickhouse` (gleichnamige Features).
+> Die übrigen Treiber funktionieren genauso und sind ebenfalls opt-in: `opensearch`, `clickhouse` (gleichnamige Features). `search_scroll` / `scroll` werden von Elasticsearch und OpenSearch unterstützt; ClickHouse hat keinen Scroll-Cursor.
 
 **Graphdatenbank (implementiert, opt-in):**
 ```rust
 use bee_graph::{GraphDB, Vertex};
 use bee_graph::neo4j::Neo4j;   // benötigt Feature `neo4j`
-let db = Neo4j::new("http://localhost:7474");   // synchroner Konstruktor (kein `?`)
+let db = Neo4j::new("http://localhost:7474")
+    .with_basic_auth("neo4j", "password");   // synchroner Konstruktor (kein `?`)
 let v = db.add_vertex(Vertex {
     id: "p1".into(),
     label: "Person".into(),
@@ -440,13 +475,14 @@ let v = db.add_vertex(Vertex {
 }).await?;
 ```
 
-> Die übrigen Treiber funktionieren genauso und sind ebenfalls opt-in: `nebulagraph`, `arangodb` (gleichnamige Features).
+> Die übrigen Treiber funktionieren genauso und sind ebenfalls opt-in: `nebulagraph`, `arangodb` (gleichnamige Features). Neo4j und ArangoDB unterstützen `.with_basic_auth(user, pass)` für authentifizierte Server.
 
 **Zeitreihendatenbank (implementiert, opt-in):**
 ```rust
 use bee_tsdb::{Point, TimeSeriesDB};
 use bee_tsdb::influxdb::InfluxDB;   // benötigt Feature `influxdb`
-let tsdb = InfluxDB::new("http://localhost:8086");   // synchroner Konstruktor (kein `?`)
+let tsdb = InfluxDB::new("http://localhost:8086")
+    .with_token("my-api-token");   // synchroner Konstruktor (kein `?`)
 tsdb.write_point(Point {
     measurement: "cpu".into(),
     tags: [("host".to_string(), "srv1".to_string())].into_iter().collect(),
@@ -455,7 +491,7 @@ tsdb.write_point(Point {
 }).await?;
 ```
 
-> Die übrigen Treiber funktionieren genauso und sind ebenfalls opt-in: `iotdb`, `questdb` (gleichnamige Features).
+> Die übrigen Treiber funktionieren genauso und sind ebenfalls opt-in: `iotdb`, `questdb` (gleichnamige Features). `InfluxDB` sendet mit `.with_token(token)` den v2-API-Token; QuestDB `write_batch` verlangt je Batch eine Measurement-/Spaltenmenge (`WriteError` sonst).
 
 ## Session
 

@@ -17,7 +17,7 @@ Ou adicione ao `Cargo.toml`：
 
 ```toml
 [dependencies]
-bee_rust = "1.6.2"
+bee_rust = "1.7.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -53,11 +53,11 @@ Há um projeto totalmente executável em [examples/hello](https://github.com/eri
 
 ## Feature flags
 
-`search`, `graph` e `tsdb` **não fazem parte** do `full` padrão — ative-os explicitamente.
+`search`, `graph` e `tsdb` fazem parte do conjunto `full` padrão; seus drivers de armazenamento continuam ativados por feature.
 
 | Feature | O que inclui | Descrição |
 |---------|-----------|-------|
-| `full` *(padrão)* | router, orm, kv, config, logs, cache, session, security, template | tudo em um |
+| `full` *(padrão)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | tudo em um |
 | `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Núcleo Web: roteamento + controladores + cadeia de filtros |
 | `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + pool + migrações + relações |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | encaminha um backend do `bee_orm` através do `bee_rust` (fora do `full`) |
@@ -65,10 +65,10 @@ Há um projeto totalmente executável em [examples/hello](https://github.com/eri
 | `kv` | bee_kv | Abstração de KV |
 | `cache` | bee_cache, bee_config | Abstração de cache |
 | `session` | bee_session, bee_cache | sessões (Memory/Redis implementado; Cookie/Database planejados) |
-| `config` | bee_config | INI / YAML / ENV + recarga a quente |
+| `config` | bee_config | INI + recarga a quente |
 | `logs` | bee_logs | logs por nível + tracing |
 | `template` | bee_template | templates tera |
-| `security` | bee_router/security | 27 filtros de detecção de ataques |
+| `security` | bee_router/security | 32 filtros de detecção de ataques |
 | `search` | bee_search | Elasticsearch / OpenSearch / ClickHouse |
 | `graph` | bee_graph | Neo4j / NebulaGraph / ArangoDB |
 | `tsdb` | bee_tsdb | InfluxDB / Apache IoTDB / QuestDB |
@@ -76,7 +76,7 @@ Há um projeto totalmente executável em [examples/hello](https://github.com/eri
 Núcleo mínimo (sem ORM nem drivers de banco)：
 
 ```toml
-bee_rust = { version = "1.6.2", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.7.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## Sub-crates
@@ -102,7 +102,7 @@ O framework é um conjunto de crates usáveis de forma independente; `bee_rust` 
 Eles também podem ser usados separadamente — por exemplo, apenas um cliente Elasticsearch：
 
 ```toml
-bee_search = { version = "1.6.2", features = ["elasticsearch"] }
+bee_search = { version = "1.7.0", features = ["elasticsearch"] }
 ```
 
 ## Bancos de dados suportados

@@ -4,6 +4,39 @@
 
 > Versioning: while the project is 1.x, minor releases may include API-breaking changes; pin an exact version if you match `OrmError` exhaustively. See 1.3.0 and 1.6.0.
 
+## [1.7.0] — 2026-12-27
+
+### Added
+- `bee_router`: the MVC pipeline is now mountable on the router — `Router::context(ContextConfig::new(cache, templates))` plus `ns.controller(path, ctrl)` runs session restore, filters, `prepare` / `handle` / `finish`, and session persist / `Set-Cookie` for every HTTP method. `ContextConfig` carries the session TTL, filters and `CookieOptions` (`Secure` / `SameSite` / `Path`); `Context::with_cookie_options` configures cookie attributes when `dispatch` is driven directly.
+- `bee_orm`: `#[bee(index)]` and `#[bee(unique)]` emit `IndexDef` metadata through `Model::indexes()`; `migrate::create_table` / `sync` / `add_missing_columns` create `{table}_{column}_idx` / `_uniq` indexes (SQLite/Postgres `IF NOT EXISTS`, MySQL checked via `information_schema.statistics`; columns added later are indexed by the same run).
+- `bee_config`: INI loading overlays a runmode section — `BEE_RUNMODE` (or the `runmode` key in `[default]`) selects `[dev]` / `[prod]` and overrides `[default]` keys; `#[config(crate = "…")]` resolves the derive through a re-exported path; generated code uses a re-exported `serde_json` so no direct dependency is required.
+- `bee_search`: `SearchEngine::search_scroll(index, query, keep_alive)` and `SearchResult::scroll_id` expose Elasticsearch / OpenSearch scroll cursors (initial `?scroll=` request, `_scroll_id` parsing, keep-alive on `scroll()`).
+- `bee_tsdb` / `bee_graph`: `InfluxDB::with_token` sends `Authorization: Token …`; `Neo4j::with_basic_auth` and `ArangoDB::with_basic_auth` send HTTP Basic auth.
+- `bee_rust`: feature pass-throughs for every storage backend (`kv-redis*`, `kv-memcached`, `cache-redis*`, `cache-memcache`, `search-*`, `graph-*`, `tsdb-*`); `full` now includes the `search`, `graph` and `tsdb` crates.
+
+### Security
+- `bee_session`: session cache keys are namespaced (`bee:sess:{id}`); a cookie value can no longer address application or response-cache entries.
+- `bee_router`: `is_safe_redirect_url` rejects backslashes, closing the `/\evil.com` open-redirect bypass.
+- `bee_orm`: `QuerySet::order_by` validates `column [ASC|DESC]` items and returns `InvalidField` for raw SQL; `filter_contains` escapes `%`, `_` and `!` (`ESCAPE '!'`); Postgres unsupported column types and failed decodes return `QueryError` instead of silently reading `NULL`.
+- `bee_search`: ClickHouse escapes document keys and index names inside backticks.
+- `bee_tsdb` / `bee_graph`: authenticated servers are now reachable (`InfluxDB` token, `Neo4j` / `ArangoDB` Basic auth).
+
+### Changed
+- `bee_router`: stale session cookies no longer persist an empty session (no cache entry and no `Set-Cookie` until data is written); `MemoryCache` sweeps expired entries every 256 writes.
+- `bee_orm`: SQLite file pools set `busy_timeout=5s` and `journal_mode=WAL` on every connection; `QuerySet` binds `LIMIT` / `OFFSET` as parameters in execution SQL (bounded Postgres prepared-statement cache; `to_sql()` keeps literals).
+- `bee_tsdb` / `bee_router`: QuestDB `write_batch` rejects mixed measurement / column sets instead of silently dropping fields; the latency response-cache key is 128 bits (two independent mixes).
+- `bee_cli`: `run --watch` restarts in an isolated process group and kills the whole group, so the old app no longer keeps the port bound.
+- `bee_cache` / `bee_kv`: shared Redis / Sentinel / Cluster pool plumbing and Memcache helpers live once in `bee_cache::shared`; `bee_kv` reuses it under its `redis` / `memcached` features.
+
+### Removed
+- Dead duplicate Redis / Memcache plumbing in `bee_kv` (same helpers now come from `bee_cache::shared`), along with their duplicated tests.
+
+### Limitations
+- `SearchResult` gained a `scroll_id` field — struct literals need the new field.
+- Postgres columns with unsupported types (arrays, `uuid`, …) error on read instead of returning `NULL`; cast them in SQL.
+- `full` includes the search / graph / tsdb crates; their storage drivers remain opt-in.
+- Config loads INI only (`[default]` + one runmode section); YAML / ENV / toml were never implemented.
+
 ## [1.6.2] — 2026-11-04
 
 ### Security

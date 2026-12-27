@@ -87,7 +87,7 @@ bee_kv/             # единая абстракция KV/кэша — Redis / 
 bee_search/         # поисковый/аналитический движок — Elasticsearch + OpenSearch + ClickHouse
 bee_graph/          # графовая БД — Neo4j + NebulaGraph + ArangoDB
 bee_tsdb/           # БД временных рядов — InfluxDB + Apache IoTDB + QuestDB
-bee_config/         # управление конфигурацией — INI/YAML/ENV + горячая перезагрузка
+bee_config/         # управление конфигурацией — INI + горячая перезагрузка
 bee_cache/          # абстракция кэша — Memory / Redis / Memcache
 bee_session/        # Session — бэкенды Memory, Redis (реализовано) / Cookie, Database (в планах)
 bee_logs/           # логирование — многоуровневые логи + интеграция tracing
@@ -117,7 +117,7 @@ bee_cli/            # CLI — скаффолдинг/генерация кода
   │  - param extract      │  │                 │  │                       │
   ├────────────────────────┤  ├────────────────┤  ├───────────────────────┤
   │ bee_template           │  │ bee_config     │  │ bee_logs              │
-  │  - template render     │  │  - INI/YAML/ENV│  │  - multi-level log    │
+  │  - template render     │  │  - INI         │  │  - multi-level log    │
   │  - HTML/JSON           │  │  - hot reload   │  │  - tracing integrate  │
   ├────────────────────────┤  ├────────────────┤  └───────────────────────┘
   │ bee_session            │  │ bee_cache      │
@@ -191,15 +191,15 @@ MVC-контроллеры: trait `Controller` + `Context` с поддержко
 
 - Вывод ответа: `ctx.json()` / `ctx.text()` / `ctx.html()`
 - Перенаправление / прерывание: `ctx.redirect()` / `ctx.abort()`
-- Сессия и параметры: `ctx.session` / `ctx.params`
+- Сессия и параметры: `ctx.session` / `ctx.session_mut()`
 - Бюджет задержки (опционально): `Router::latency(LatencyConfig::new(cache))` даёт GET/HEAD общий бюджет по умолчанию 6 ms (4 ms на обработчик + 2 ms резерва на резервный кэш); публичные ответы кэшируются и воспроизводятся при таймауте с `X-Bee-Cache: stale`, иначе запрос возвращает 504. Записи сохраняют таймаут 30 s; `LatencyStats` предоставляет P50/P99.
 
 ### Обнаружение атак (feature `security`)
 
-Фильтр обнаружения атак на основе [security-rust](https://crates.io/crates/security-rust), покрывает 27 типов атак: XSS, SQL-инъекции, инъекции команд, SSRF и другие. Включается одной строкой:
+Фильтр обнаружения атак на основе [security-rust](https://crates.io/crates/security-rust), покрывает 32 типов атак: XSS, SQL-инъекции, инъекции команд, SSRF и другие. Включается одной строкой:
 
 ```rust
-let security = SecurityFilter::new();  // все 27 детекторов включены
+let security = SecurityFilter::new();  // все 32 детекторов включены
 ```
 
 ### ORM (bee_orm)
@@ -208,7 +208,7 @@ let security = SecurityFilter::new();  // все 27 детекторов вкл�
 
 ### Управление конфигурацией (bee_config)
 
-Производный макрос `#[derive(Config)]` с загрузкой INI / YAML / ENV и горячей перезагрузкой.
+Производный макрос `#[derive(Config)]` с загрузкой INI и горячей перезагрузкой.
 
 ### Движки хранения
 
@@ -265,7 +265,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.6.2", features = ["full"] }
+bee_rust = { version = "1.7.0", features = ["full"] }
 ```
 
 ## Технические заметки
@@ -314,23 +314,23 @@ bee_rust = { version = "1.6.2", features = ["full"] }
 
 ### Покрытие тестами
 
-В репозитории проходят 475 тестов:
+В репозитории проходят 492 тестов:
 
 | Crate | Число тестов |
 |-------|--------|
-| bee_config | 8 |
-| bee_cache | 27 |
+| bee_config | 10 |
+| bee_cache | 28 |
 | bee_template | 2 |
 | bee_logs | 3 |
-| bee_kv | 46 |
-| bee_search | 21 |
-| bee_graph | 19 |
-| bee_tsdb | 19 |
-| bee_orm | 211 |
-| bee_orm_macro | 26 |
-| bee_session | 2 |
-| bee_router | 61 |
-| bee_cli | 30 |
+| bee_kv | 37 |
+| bee_search | 23 |
+| bee_graph | 21 |
+| bee_tsdb | 21 |
+| bee_orm | 221 |
+| bee_orm_macro | 27 |
+| bee_session | 3 |
+| bee_router | 65 |
+| bee_cli | 31 |
 
 ## Поддержка проекта
 

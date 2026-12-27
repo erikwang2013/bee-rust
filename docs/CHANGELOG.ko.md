@@ -4,6 +4,25 @@
 
 > 버전 관리: 프로젝트가 1.x인 동안 마이너 릴리스에 API 호환성을 깨는 변경이 포함될 수 있습니다. `OrmError`를 완전히 match한다면 정확한 버전을 고정하세요. 1.3.0 및 1.6.0을 참고하세요.
 
+## [1.7.0] — 2026-12-27
+
+### 추가
+- `bee_router`: MVC 파이프라인을 라우터에 연결 — `Router::context(ContextConfig::new(cache, templates))` + `ns.controller(path, ctrl)`가 모든 HTTP 메서드에서 Session 복원, 필터, `prepare` / `handle` / `finish`, Session 저장 / `Set-Cookie`를 실행. `ContextConfig`는 TTL, 필터, `CookieOptions`(`Secure` / `SameSite` / `Path`)를 가집니다.
+- `bee_orm`: `#[bee(index)]` / `#[bee(unique)]`가 `Model::indexes()`의 `IndexDef` 메타데이터를 생성하고 `migrate`가 `{table}_{column}_idx` / `_uniq` 인덱스를 생성(SQLite/Postgres는 `IF NOT EXISTS`, MySQL은 `information_schema.statistics` 확인).
+- `bee_config`: INI runmode 섹션 오버레이(`BEE_RUNMODE` 또는 `[default]`의 `runmode`가 `[dev]`/`[prod]` 선택), `#[config(crate = "…")]`, 생성 코드는 재엑스포트된 `serde_json` 사용.
+- `bee_search`: `search_scroll`과 `SearchResult::scroll_id`로 Elasticsearch/OpenSearch 스크롤 커서 지원; `InfluxDB::with_token`, `Neo4j::with_basic_auth`, `ArangoDB::with_basic_auth` 추가.
+- `bee_rust`: 모든 스토리지 백엔드 feature 전달(`kv-*` / `cache-*` / `search-*` / `graph-*` / `tsdb-*`); `full`에 `search`/`graph`/`tsdb` crate 포함.
+
+### 보안
+- `bee_session`: Session 캐시 키를 `bee:sess:{id}`로 네임스페이스화; `bee_router`: `is_safe_redirect_url`이 백슬래시를 거부해 `/\evil.com` 오픈 리다이렉트 차단.
+- `bee_orm`: `order_by`의 `column [ASC|DESC]` 검증, `filter_contains` LIKE 이스케이프(`ESCAPE '!'`), Postgres 미지원 타입/디코드 실패는 `QueryError` 반환; ClickHouse 백틱 이스케이프.
+
+### 변경됨
+- 만료된 Session Cookie는 빈 Session을 저장하지 않음; `MemoryCache`는 256회 쓰기마다 만료 항목 정리; SQLite 파일 풀은 `busy_timeout=5s` + WAL 설정; `QuerySet`은 실행 SQL에서 `LIMIT`/`OFFSET`을 바인딩; QuestDB `write_batch`는 혼합 스키마 거부; 레이턴시 응답 캐시 키 128비트; `bee_cli run --watch`는 전체 프로세스 그룹 종료; `bee_cache`/`bee_kv` Redis/Memcache 연결 코드를 `bee_cache::shared`로 통합.
+
+### 제한 사항
+- `SearchResult`에 `scroll_id` 필드 추가(구조체 리터럴 수정 필요); Postgres 배열·`uuid` 등은 읽기 오류; `full`은 search/graph/tsdb crate 포함하나 드라이버는 feature별 활성화; 설정은 INI만 지원(YAML/ENV/toml 미구현).
+
 ## [1.6.2] — 2026-11-04
 
 ### 보안

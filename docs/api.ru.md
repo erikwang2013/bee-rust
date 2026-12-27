@@ -27,6 +27,29 @@ impl Controller for UserController {
 }
 ```
 
+### Подключение контроллера к роутеру
+
+Ресурсы конвейера задаются через `Router::context(ContextConfig::new(cache, templates))`; `ns.controller(path, ctrl)` подключает контроллер (все HTTP-методы) и выполняет восстановление сессии, фильтры, `prepare` / `handle` / `finish`, сохранение сессии и `Set-Cookie`. `ContextConfig` содержит TTL, фильтры и `CookieOptions` (`Secure` / `SameSite` / `Path`).
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::MemoryCache;
+use bee_template::TemplateEngine;
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let templates = Arc::new(TemplateEngine::new(std::path::Path::new("templates"))?);
+let config = ContextConfig::new(cache, templates)
+    .ttl(Duration::from_secs(3600))
+    .filter(SecurityFilter::new())
+    .cookie_options(CookieOptions { path: "/".into(), same_site: SameSite::Lax, secure: true });
+let app = Router::new()
+    .context(config)
+    .ns("/api/v1", |ns| ns.controller("/users", UserController))
+    .build();
+```
+
+
 ### Регистрация маршрутов
 
 ```rust
@@ -86,7 +109,6 @@ let app = Router::new()
 - `ctx.redirect()` — перенаправление
 - `ctx.abort()` — прерывание запроса
 - `ctx.session` — доступ к сессии
-- `ctx.params` — параметры пути
 
 ### Бюджет задержки и кэш-фолбэк
 
@@ -121,12 +143,12 @@ async fn feed() -> impl IntoResponse {
 
 ## Обнаружение атак (feature `security`)
 
-Фильтр обнаружения атак на основе [security-rust](https://crates.io/crates/security-rust), покрывает 27 типов атак: XSS, SQL-инъекции, инъекции команд, SSRF и другие:
+Фильтр обнаружения атак на основе [security-rust](https://crates.io/crates/security-rust), покрывает 32 типов атак: XSS, SQL-инъекции, инъекции команд, SSRF и другие:
 
 ```rust
 use bee_rust::prelude::*;
 
-let security = SecurityFilter::new();  // все 27 детекторов включены
+let security = SecurityFilter::new();  // все 32 детекторов включены
 ```
 
 Включите в `Cargo.toml`:
@@ -220,6 +242,10 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
 > Две формы записи: `insert()` возвращает число затронутых строк (`u64`); `create()` вставляет и перечитывает строку, возвращая экземпляр с заполненным `auto`-ключом / значениями по умолчанию (`NotFound`, если строку перечитать не удалось) — берите `create()`, когда нужен ключ (см. пример m2m ниже).
 
 > Миграции доступны: `bee_orm::migrate` (`create_table` / `add_missing_columns` / `sync`) генерирует DDL под каждый диалект — создаёт таблицы и добавляет недостающие колонки, никогда не удаляя и не изменяя их. Чтение связей покрывает `belongs_to`, has_many (`children*`) и many-to-many (`m2m`). `#[bee(fk = …)]` генерирует DDL внешнего ключа: postgres и sqlite (bundled-сборка) обеспечивают соблюдение ссылки, а mysql может включить внешние ключи на уровне таблицы через opt-in (ниже).
+>
+> Индексы: `#[bee(index)]` / `#[bee(unique)]` формируют `IndexDef` через `Model::indexes()`; `create_table` / `sync` / `add_missing_columns` создают `{table}_{column}_idx` / `_uniq` (SQLite/Postgres `IF NOT EXISTS`, MySQL `information_schema.statistics`).
+>
+> Безопасность: `order_by` проверяет `column [ASC|DESC]`; `filter_contains` экранирует `%`/`_`/`!` (`ESCAPE '!'`); выполнение связывает `LIMIT`/`OFFSET`; SQLite задаёт `busy_timeout=5s` + WAL; Postgres возвращает `QueryError` для неподдерживаемых типов/ошибок декодирования.
 
 ### Many-to-many (`m2m`)
 
@@ -362,8 +388,10 @@ let rows = db.query("SELECT ...", &[]).await?;
 ## Управление конфигурацией (bee_config)
 
 ```rust
-#[derive(Config)]
-#[config(file = "conf/app.conf")]
+use bee_config::{Config, ConfigSource};
+
+#[derive(serde::Deserialize, Config)]
+#[config(crate = "bee_rust::bee_config")]  // omit if bee_config is a direct dependency
 struct AppConfig {
     app_name: String,
     http_port: u16,
@@ -372,6 +400,8 @@ struct AppConfig {
 
 let cfg = AppConfig::load("conf/app.conf")?;
 ```
+
+> Загрузка INI читает `[default]` и накладывает секцию, выбранную `BEE_RUNMODE` или ключом `runmode` в `[default]` (`[dev]` / `[prod]`); `#[config(crate = "…")]` разрешает пути derive через реэкспорт.
 
 ## Движки хранения
 
@@ -424,15 +454,20 @@ use bee_search::SearchEngine;
 use bee_search::elasticsearch::Elasticsearch;   // требует feature `elasticsearch`
 let engine = Elasticsearch::new("http://localhost:9200");   // синхронный конструктор (без `?`)
 let result = engine.search("my_index", serde_json::json!({"query": {"match_all": {}}})).await?;
+let page = engine.search_scroll("my_index", serde_json::json!({"query": {"match_all": {}}}), "5m").await?;
+if let Some(scroll_id) = page.scroll_id {
+    let next = engine.scroll(scroll_id).await?;
+}
 ```
 
-> Остальные драйверы работают так же и тоже opt-in: `opensearch`, `clickhouse` (одноимённые feature).
+> Остальные драйверы работают так же и тоже opt-in: `opensearch`, `clickhouse` (одноимённые feature). `search_scroll` / `scroll` поддерживаются Elasticsearch и OpenSearch; в ClickHouse курсора прокрутки нет.
 
 **Графовая БД (реализована, opt-in):**
 ```rust
 use bee_graph::{GraphDB, Vertex};
 use bee_graph::neo4j::Neo4j;   // требует feature `neo4j`
-let db = Neo4j::new("http://localhost:7474");   // синхронный конструктор (без `?`)
+let db = Neo4j::new("http://localhost:7474")
+    .with_basic_auth("neo4j", "password");   // синхронный конструктор (без `?`)
 let v = db.add_vertex(Vertex {
     id: "p1".into(),
     label: "Person".into(),
@@ -440,13 +475,14 @@ let v = db.add_vertex(Vertex {
 }).await?;
 ```
 
-> Остальные драйверы работают так же и тоже opt-in: `nebulagraph`, `arangodb` (одноимённые feature).
+> Остальные драйверы работают так же и тоже opt-in: `nebulagraph`, `arangodb` (одноимённые feature). Neo4j и ArangoDB поддерживают `.with_basic_auth(user, pass)` для серверов с аутентификацией.
 
 **БД временных рядов (реализована, opt-in):**
 ```rust
 use bee_tsdb::{Point, TimeSeriesDB};
 use bee_tsdb::influxdb::InfluxDB;   // требует feature `influxdb`
-let tsdb = InfluxDB::new("http://localhost:8086");   // синхронный конструктор (без `?`)
+let tsdb = InfluxDB::new("http://localhost:8086")
+    .with_token("my-api-token");   // синхронный конструктор (без `?`)
 tsdb.write_point(Point {
     measurement: "cpu".into(),
     tags: [("host".to_string(), "srv1".to_string())].into_iter().collect(),
@@ -455,7 +491,7 @@ tsdb.write_point(Point {
 }).await?;
 ```
 
-> Остальные драйверы работают так же и тоже opt-in: `iotdb`, `questdb` (одноимённые feature).
+> Остальные драйверы работают так же и тоже opt-in: `iotdb`, `questdb` (одноимённые feature). `InfluxDB` передаёт API-токен v2 через `.with_token(token)`; QuestDB `write_batch` требует одинаковые measurement/колонки в пакете (`WriteError` иначе).
 
 ## Session
 

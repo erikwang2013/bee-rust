@@ -27,6 +27,29 @@ impl Controller for UserController {
 }
 ```
 
+### تركيب المتحكم على الموجّه
+
+مرّر موارد الخط عبر `Router::context(ContextConfig::new(cache, templates))` ثم ركّب المتحكم بـ `ns.controller(path, ctrl)` (كل طرق HTTP)؛ ينفّذ كل طلب استعادة الجلسة والفلاتر و`prepare` / `handle` / `finish` وحفظ الجلسة و`Set-Cookie`. يحمل `ContextConfig` مدة الجلسة والفلاتر و`CookieOptions` (`Secure` / `SameSite` / `Path`).
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::MemoryCache;
+use bee_template::TemplateEngine;
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let templates = Arc::new(TemplateEngine::new(std::path::Path::new("templates"))?);
+let config = ContextConfig::new(cache, templates)
+    .ttl(Duration::from_secs(3600))
+    .filter(SecurityFilter::new())
+    .cookie_options(CookieOptions { path: "/".into(), same_site: SameSite::Lax, secure: true });
+let app = Router::new()
+    .context(config)
+    .ns("/api/v1", |ns| ns.controller("/users", UserController))
+    .build();
+```
+
+
 ### تسجيل المسارات
 
 ```rust
@@ -86,7 +109,6 @@ let app = Router::new()
 - `ctx.redirect()` — إعادة التوجيه
 - `ctx.abort()` — مقاطعة الطلب
 - `ctx.session` — الوصول إلى الجلسة
-- `ctx.params` — معاملات المسار
 
 ### ميزانية الكمون والرجوع إلى التخزين المؤقت
 
@@ -121,12 +143,12 @@ async fn feed() -> impl IntoResponse {
 
 ## كشف الأمان (feature: `security`)
 
-فلتر كشف الهجمات مبني على [security-rust](https://crates.io/crates/security-rust)، يغطي 27 نوعًا من الهجمات مثل XSS و SQL Injection و Command Injection و SSRF:
+فلتر كشف الهجمات مبني على [security-rust](https://crates.io/crates/security-rust)، يغطي 32 نوعًا من الهجمات مثل XSS و SQL Injection و Command Injection و SSRF:
 
 ```rust
 use bee_rust::prelude::*;
 
-let security = SecurityFilter::new();  // تفعيل أدوات الكشف الـ 27 كلها
+let security = SecurityFilter::new();  // تفعيل أدوات الكشف الـ 32 كلها
 ```
 
 التمكين في `Cargo.toml`:
@@ -220,6 +242,10 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
 > صيغتان للكتابة: `insert()` يعيد عدد الصفوف المتأثرة (`u64`)، و`create()` يُدرج ثم يعيد قراءة الصف فيعيد النسخة مع مفتاح `auto` / القيم الافتراضية (`NotFound` إذا تعذّرت إعادة القراءة) — استخدم `create()` متى احتجت المفتاح (انظر مثال m2m أدناه).
 
 > الترحيلات متاحة الآن: تولّد `bee_orm::migrate` (`create_table` / `add_missing_columns` / `sync`) عبارات DDL حسب اللهجة — إنشاء الجداول وإضافة الأعمدة الناقصة فقط، دون حذف أو تعديل. قراءة العلاقات تشمل `belongs_to` وhas_many (`children*`) وmany-to-many (`m2m`). ينتج `#[bee(fk = …)]` تعريف مفتاح أجنبي: postgres وsqlite (بناء bundled) يفرضان المرجع، ويمكن لـmysql تفعيل مفاتيح أجنبية على مستوى الجدول عبر opt-in (أدناه).
+>
+> الفهارس: `#[bee(index)]` / `#[bee(unique)]` ينتجان `IndexDef` عبر `Model::indexes()`؛ و`create_table` / `sync` / `add_missing_columns` ينشئان `{table}_{column}_idx` / `_uniq` (SQLite/Postgres بـ `IF NOT EXISTS`، وMySQL عبر `information_schema.statistics`).
+>
+> الأمان: `order_by` يتحقق من `column [ASC|DESC]`؛ و`filter_contains` يهرّب `%`/`_`/`!` (`ESCAPE '!'`)؛ والتنفيذ يربط `LIMIT`/`OFFSET`؛ وSQLite يضبط `busy_timeout=5s` + WAL؛ وPostgres يعيد `QueryError` للأنواع غير المدعومة أو فشل الفك.
 
 ### متعدد إلى متعدد (`m2m`)
 
@@ -362,8 +388,10 @@ let rows = db.query("SELECT ...", &[]).await?;
 ## إدارة التكوين (bee_config)
 
 ```rust
-#[derive(Config)]
-#[config(file = "conf/app.conf")]
+use bee_config::{Config, ConfigSource};
+
+#[derive(serde::Deserialize, Config)]
+#[config(crate = "bee_rust::bee_config")]  // omit if bee_config is a direct dependency
 struct AppConfig {
     app_name: String,
     http_port: u16,
@@ -372,6 +400,8 @@ struct AppConfig {
 
 let cfg = AppConfig::load("conf/app.conf")?;
 ```
+
+> تحميل INI يقرأ `[default]` ويطبق القسم الذي يختاره `BEE_RUNMODE` أو `runmode` في `[default]` (`[dev]` / `[prod]`)؛ و`#[config(crate = "…")]` يحل مسار الاشتقاق عبر إعادة التصدير.
 
 ## محركات التخزين
 
@@ -424,15 +454,20 @@ use bee_search::SearchEngine;
 use bee_search::elasticsearch::Elasticsearch;   // يتطلب feature `elasticsearch`
 let engine = Elasticsearch::new("http://localhost:9200");   // إنشاء متزامن (بدون `?`)
 let result = engine.search("my_index", serde_json::json!({"query": {"match_all": {}}})).await?;
+let page = engine.search_scroll("my_index", serde_json::json!({"query": {"match_all": {}}}), "5m").await?;
+if let Some(scroll_id) = page.scroll_id {
+    let next = engine.scroll(scroll_id).await?;
+}
 ```
 
-> بقية المشغلات تعمل بالطريقة نفسها وهي opt-in أيضًا: `opensearch`, `clickhouse` (feature بالأسماء نفسها).
+> بقية المشغلات تعمل بالطريقة نفسها وهي opt-in أيضًا: `opensearch`, `clickhouse` (feature بالأسماء نفسها). `search_scroll` / `scroll` مدعومان في Elasticsearch وOpenSearch؛ ولا يوجد مؤشر تمرير في ClickHouse.
 
 **قاعدة البيانات الرسومية (مُنفَّذة، opt-in):**
 ```rust
 use bee_graph::{GraphDB, Vertex};
 use bee_graph::neo4j::Neo4j;   // يتطلب feature `neo4j`
-let db = Neo4j::new("http://localhost:7474");   // إنشاء متزامن (بدون `?`)
+let db = Neo4j::new("http://localhost:7474")
+    .with_basic_auth("neo4j", "password");   // إنشاء متزامن (بدون `?`)
 let v = db.add_vertex(Vertex {
     id: "p1".into(),
     label: "Person".into(),
@@ -440,13 +475,14 @@ let v = db.add_vertex(Vertex {
 }).await?;
 ```
 
-> بقية المشغلات تعمل بالطريقة نفسها وهي opt-in أيضًا: `nebulagraph`, `arangodb` (feature بالأسماء نفسها).
+> بقية المشغلات تعمل بالطريقة نفسها وهي opt-in أيضًا: `nebulagraph`, `arangodb` (feature بالأسماء نفسها). Neo4j وArangoDB يدعمان `.with_basic_auth(user, pass)` للخوادم التي تتطلب مصادقة.
 
 **قاعدة بيانات السلاسل الزمنية (مُنفَّذة، opt-in):**
 ```rust
 use bee_tsdb::{Point, TimeSeriesDB};
 use bee_tsdb::influxdb::InfluxDB;   // يتطلب feature `influxdb`
-let tsdb = InfluxDB::new("http://localhost:8086");   // إنشاء متزامن (بدون `?`)
+let tsdb = InfluxDB::new("http://localhost:8086")
+    .with_token("my-api-token");   // إنشاء متزامن (بدون `?`)
 tsdb.write_point(Point {
     measurement: "cpu".into(),
     tags: [("host".to_string(), "srv1".to_string())].into_iter().collect(),
@@ -455,7 +491,7 @@ tsdb.write_point(Point {
 }).await?;
 ```
 
-> بقية المشغلات تعمل بالطريقة نفسها وهي opt-in أيضًا: `iotdb`, `questdb` (feature بالأسماء نفسها).
+> بقية المشغلات تعمل بالطريقة نفسها وهي opt-in أيضًا: `iotdb`, `questdb` (feature بالأسماء نفسها). `InfluxDB` يرسل رمز API v2 عبر `.with_token(token)`؛ وQuestDB `write_batch` يتطلب measurement/أعمدة موحدة في الدفعة (`WriteError` وإلا).
 
 ## الجلسات
 

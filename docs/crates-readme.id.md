@@ -17,7 +17,7 @@ Atau tuliskan di `Cargo.toml`：
 
 ```toml
 [dependencies]
-bee_rust = "1.6.2"
+bee_rust = "1.7.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -53,11 +53,11 @@ Proyek yang benar-benar bisa dijalankan ada di [examples/hello](https://github.c
 
 ## Feature flag
 
-`search`, `graph`, dan `tsdb` **tidak termasuk** dalam `full` bawaan — aktifkan secara eksplisit.
+`search`, `graph`, dan `tsdb` kini bagian dari set `full` bawaan; driver penyimpanannya tetap diaktifkan per feature.
 
 | Feature | Yang disertakan | Keterangan |
 |---------|-----------|-------|
-| `full` *(bawaan)* | router, orm, kv, config, logs, cache, session, security, template | semuanya sekaligus |
+| `full` *(bawaan)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | semuanya sekaligus |
 | `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Inti Web: routing + controller + rantai filter |
 | `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + pooling + migrasi + relasi |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | meneruskan backend `bee_orm` melalui `bee_rust` (tidak termasuk `full`) |
@@ -65,10 +65,10 @@ Proyek yang benar-benar bisa dijalankan ada di [examples/hello](https://github.c
 | `kv` | bee_kv | Abstraksi KV |
 | `cache` | bee_cache, bee_config | Abstraksi cache |
 | `session` | bee_session, bee_cache | sesi (Memory/Redis diimplementasikan; Cookie/Database direncanakan) |
-| `config` | bee_config | INI / YAML / ENV + hot reload |
+| `config` | bee_config | INI + hot reload |
 | `logs` | bee_logs | logging bertingkat + tracing |
 | `template` | bee_template | template tera |
-| `security` | bee_router/security | 27 filter pendeteksi serangan |
+| `security` | bee_router/security | 32 filter pendeteksi serangan |
 | `search` | bee_search | Elasticsearch / OpenSearch / ClickHouse |
 | `graph` | bee_graph | Neo4j / NebulaGraph / ArangoDB |
 | `tsdb` | bee_tsdb | InfluxDB / Apache IoTDB / QuestDB |
@@ -76,7 +76,7 @@ Proyek yang benar-benar bisa dijalankan ada di [examples/hello](https://github.c
 Inti minimal (tanpa ORM dan driver basis data)：
 
 ```toml
-bee_rust = { version = "1.6.2", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.7.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## Sub-crate
@@ -102,7 +102,7 @@ Framework ini terdiri dari crate yang bisa dipakai secara mandiri; `bee_rust` ad
 Mereka juga bisa dijadikan dependensi terpisah — misalnya hanya klien Elasticsearch：
 
 ```toml
-bee_search = { version = "1.6.2", features = ["elasticsearch"] }
+bee_search = { version = "1.7.0", features = ["elasticsearch"] }
 ```
 
 ## Basis data yang didukung

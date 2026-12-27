@@ -87,7 +87,7 @@ bee_kv/             # KV/Cache একীভূত অ্যাবস্ট্র
 bee_search/         # সার্চ/অ্যানালিটিক্স ইঞ্জিন — Elasticsearch + OpenSearch + ClickHouse
 bee_graph/          # গ্রাফ ডেটাবেস — Neo4j + NebulaGraph + ArangoDB
 bee_tsdb/           # টাইম-সিরিজ ডেটাবেস — InfluxDB + Apache IoTDB + QuestDB
-bee_config/         # কনফিগ ম্যানেজমেন্ট — INI/YAML/ENV + হট-রিলোড
+bee_config/         # কনফিগ ম্যানেজমেন্ট — INI + হট-রিলোড
 bee_cache/          # ক্যাশ অ্যাবস্ট্রাকশন — Memory / Redis / Memcache
 bee_session/        # Session — Memory, Redis (বাস্তবায়িত) / Cookie, Database (পরিকল্পনাধীন) ব্যাকএন্ড
 bee_logs/           # লগিং — মাল্টি-লেভেল লগ + tracing ইন্টিগ্রেশন
@@ -117,7 +117,7 @@ bee_cli/            # CLI — স্ক্যাফোল্ডিং/কোড 
   │  - param extract      │  │                 │  │                       │
   ├────────────────────────┤  ├────────────────┤  ├───────────────────────┤
   │ bee_template           │  │ bee_config     │  │ bee_logs              │
-  │  - template render     │  │  - INI/YAML/ENV│  │  - multi-level log    │
+  │  - template render     │  │  - INI         │  │  - multi-level log    │
   │  - HTML/JSON           │  │  - hot reload   │  │  - tracing integrate  │
   ├────────────────────────┤  ├────────────────┤  └───────────────────────┘
   │ bee_session            │  │ bee_cache      │
@@ -191,7 +191,7 @@ MVC কন্ট্রোলার: `Controller` trait + `Context`, রাউট
 
 - রেসপন্স আউটপুট: `ctx.json()` / `ctx.text()` / `ctx.html()`
 - রিডাইরেক্ট / বাধা: `ctx.redirect()` / `ctx.abort()`
-- সেশন ও প্যারামিটার: `ctx.session` / `ctx.params`
+- সেশন ও প্যারামিটার: `ctx.session` / `ctx.session_mut()`
 - লেটেন্সি বাজেট (ঐচ্ছিক): `Router::latency(LatencyConfig::new(cache))` GET/HEAD-কে ডিফল্ট 6 ms মোট বাজেট দেয় (4 ms হ্যান্ডলার + 2 ms ক্যাশ-ফলব্যাক রিজার্ভ); পাবলিক রেসপন্স ক্যাশ করা হয় এবং টাইমআউটে `X-Bee-Cache: stale` সহ পুনরায় চালানো হয়, অন্যথায় অনুরোধটি 504 ফেরত দেয়। লেখার কাজ 30 s টাইমআউট বজায় রাখে; `LatencyStats` P50/P99 প্রকাশ করে।
 
 ### নিরাপত্তা সনাক্তকরণ (`security` feature)
@@ -208,7 +208,7 @@ let security = SecurityFilter::new();  // ২৭টি ডিটেক্টর 
 
 ### কনফিগ ম্যানেজমেন্ট (bee_config)
 
-`#[derive(Config)]` ডেরাইভ ম্যাক্রো, INI / YAML / ENV লোডিং ও হট-রিলোড সমর্থন করে।
+`#[derive(Config)]` ডেরাইভ ম্যাক্রো, INI লোডিং ও হট-রিলোড সমর্থন করে।
 
 ### স্টোরেজ ইঞ্জিন
 
@@ -265,7 +265,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.6.2", features = ["full"] }
+bee_rust = { version = "1.7.0", features = ["full"] }
 ```
 
 ## প্রযুক্তিগত নোট

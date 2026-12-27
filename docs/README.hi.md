@@ -87,7 +87,7 @@ bee_kv/             # KV/Cache एकीकृत अमूर्तता — R
 bee_search/         # खोज/विश्लेषण इंजन — Elasticsearch + OpenSearch + ClickHouse
 bee_graph/          # ग्राफ़ डेटाबेस — Neo4j + NebulaGraph + ArangoDB
 bee_tsdb/           # टाइम-सीरीज़ डेटाबेस — InfluxDB + Apache IoTDB + QuestDB
-bee_config/         # कॉन्फ़िगरेशन प्रबंधन — INI/YAML/ENV + हॉट-अपडेट
+bee_config/         # कॉन्फ़िगरेशन प्रबंधन — INI + हॉट-अपडेट
 bee_cache/          # कैश अमूर्तता — Memory / Redis / Memcache
 bee_session/        # Session — Memory, Redis (लागू) / Cookie, Database (योजनाबद्ध) बैकएंड
 bee_logs/           # लॉगिंग — बहु-स्तरीय लॉग + tracing एकीकरण
@@ -117,7 +117,7 @@ bee_cli/            # CLI — स्कैफोल्डिंग/कोड ज
   │  - param extract      │  │                 │  │                       │
   ├────────────────────────┤  ├────────────────┤  ├───────────────────────┤
   │ bee_template           │  │ bee_config     │  │ bee_logs              │
-  │  - template render     │  │  - INI/YAML/ENV│  │  - multi-level log    │
+  │  - template render     │  │  - INI         │  │  - multi-level log    │
   │  - HTML/JSON           │  │  - hot reload   │  │  - tracing integrate  │
   ├────────────────────────┤  ├────────────────┤  └───────────────────────┘
   │ bee_session            │  │ bee_cache      │
@@ -191,15 +191,15 @@ MVC कंट्रोलर: `Controller` trait + `Context`, रूट ने�
 
 - प्रतिक्रिया आउटपुट: `ctx.json()` / `ctx.text()` / `ctx.html()`
 - रीडायरेक्ट / रोकना: `ctx.redirect()` / `ctx.abort()`
-- सत्र और पैरामीटर: `ctx.session` / `ctx.params`
+- सत्र और पैरामीटर: `ctx.session` / `ctx.session_mut()`
 - लेटेंसी बजट (वैकल्पिक): `Router::latency(LatencyConfig::new(cache))` GET/HEAD को डिफ़ॉल्ट 6 ms का कुल बजट देता है (4 ms हैंडलर + 2 ms कैश-फ़ॉलबैक आरक्षित); सार्वजनिक प्रतिक्रियाएँ कैश की जाती हैं और टाइमआउट पर `X-Bee-Cache: stale` के साथ दोबारा भेजी जाती हैं, अन्यथा अनुरोध 504 लौटाता है। लिखने के संचालन 30 s टाइमआउट बनाए रखते हैं; `LatencyStats` P50/P99 उजागर करता है।
 
 ### सुरक्षा जाँच (`security` feature)
 
-[security-rust](https://crates.io/crates/security-rust) पर आधारित हमला-पता लगाने वाला फ़िल्टर, जो XSS, SQL इंजेक्शन, कमांड इंजेक्शन, SSRF आदि 27 प्रकार के हमलों को कवर करता है, एक पंक्ति में चालू:
+[security-rust](https://crates.io/crates/security-rust) पर आधारित हमला-पता लगाने वाला फ़िल्टर, जो XSS, SQL इंजेक्शन, कमांड इंजेक्शन, SSRF आदि 32 प्रकार के हमलों को कवर करता है, एक पंक्ति में चालू:
 
 ```rust
-let security = SecurityFilter::new();  // सभी 27 डिटेक्टर चालू
+let security = SecurityFilter::new();  // सभी 32 डिटेक्टर चालू
 ```
 
 ### ORM (bee_orm)
@@ -208,7 +208,7 @@ let security = SecurityFilter::new();  // सभी 27 डिटेक्टर 
 
 ### कॉन्फ़िगरेशन प्रबंधन (bee_config)
 
-`#[derive(Config)]` डिराइव मैक्रो, INI / YAML / ENV लोडिंग और हॉट-अपडेट का समर्थन करता है।
+`#[derive(Config)]` डिराइव मैक्रो, INI लोडिंग और हॉट-अपडेट का समर्थन करता है।
 
 ### स्टोरेज इंजन
 
@@ -265,7 +265,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.6.2", features = ["full"] }
+bee_rust = { version = "1.7.0", features = ["full"] }
 ```
 
 ## तकनीकी विवरण
@@ -314,23 +314,23 @@ bee_rust = { version = "1.6.2", features = ["full"] }
 
 ### परीक्षण कवरेज
 
-पूरे रिपॉज़िटरी में 475 परीक्षण पास:
+पूरे रिपॉज़िटरी में 492 परीक्षण पास:
 
 | Crate | परीक्षण संख्या |
 |-------|--------|
-| bee_config | 8 |
-| bee_cache | 27 |
+| bee_config | 10 |
+| bee_cache | 28 |
 | bee_template | 2 |
 | bee_logs | 3 |
-| bee_kv | 46 |
-| bee_search | 21 |
-| bee_graph | 19 |
-| bee_tsdb | 19 |
-| bee_orm | 211 |
-| bee_orm_macro | 26 |
-| bee_session | 2 |
-| bee_router | 61 |
-| bee_cli | 30 |
+| bee_kv | 37 |
+| bee_search | 23 |
+| bee_graph | 21 |
+| bee_tsdb | 21 |
+| bee_orm | 221 |
+| bee_orm_macro | 27 |
+| bee_session | 3 |
+| bee_router | 65 |
+| bee_cli | 31 |
 
 ## समर्थन का स्वागत है
 

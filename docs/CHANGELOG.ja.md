@@ -4,6 +4,25 @@
 
 > バージョニング: プロジェクトが 1.x の間、マイナーリリースに API 破壊的変更が含まれる場合があります。`OrmError` を網羅的に match する場合は正確なバージョンを固定してください。1.3.0 と 1.6.0 を参照。
 
+## [1.7.0] — 2026-12-27
+
+### 追加
+- `bee_router`: MVC パイプラインをルーターに接続 — `Router::context(ContextConfig::new(cache, templates))` と `ns.controller(path, ctrl)` が全 HTTP メソッドで Session 復元、フィルター、`prepare` / `handle` / `finish`、Session 保存 / `Set-Cookie` を実行。`ContextConfig` に TTL・フィルター・`CookieOptions`（`Secure` / `SameSite` / `Path`）。
+- `bee_orm`: `#[bee(index)]` / `#[bee(unique)]` が `Model::indexes()` の `IndexDef` を生成し、`migrate` が `{table}_{column}_idx` / `_uniq` インデックスを作成（SQLite/Postgres は `IF NOT EXISTS`、MySQL は `information_schema.statistics` で確認）。
+- `bee_config`: INI の runmode セクション上書き（`BEE_RUNMODE` または `[default]` の `runmode` が `[dev]`/`[prod]` を選択）と `#[config(crate = "…")]`；生成コードは再エクスポートされた `serde_json` を使用。
+- `bee_search`: `search_scroll` と `SearchResult::scroll_id` で Elasticsearch/OpenSearch のスクロールカーソルに対応；`InfluxDB::with_token`、`Neo4j::with_basic_auth`、`ArangoDB::with_basic_auth` を追加。
+- `bee_rust`: 全ストレージバックエンドの feature 転送（`kv-*` / `cache-*` / `search-*` / `graph-*` / `tsdb-*`）を追加；`full` に `search` / `graph` / `tsdb` クレートを含めた。
+
+### セキュリティ
+- `bee_session`: Session キャッシュキーを `bee:sess:{id}` に名前空間化；`bee_router`: `is_safe_redirect_url` がバックスラッシュを拒否し `/\evil.com` オープンリダイレクトを封鎖。
+- `bee_orm`: `order_by` の `column [ASC|DESC]` 検証、`filter_contains` の LIKE エスケープ（`ESCAPE '!'`）、Postgres の未対応型・デコード失敗は `QueryError` に；ClickHouse のバッククォートエスケープ。
+
+### 変更
+- 期限切れ Session Cookie は空 Session を保存しない；`MemoryCache` は 256 回書き込みごとに期限切れを掃除；SQLite ファイルプールは `busy_timeout=5s` + WAL を設定；`QuerySet` は実行 SQL で `LIMIT`/`OFFSET` をパラメータ化；QuestDB `write_batch` は混在スキーマを拒否；レイテンシ応答キャッシュキーを 128 ビット化；`bee_cli run --watch` はプロセスグループ全体を終了；`bee_cache` と `bee_kv` の Redis/Memcache 接続処理を `bee_cache::shared` に統合。
+
+### 制限
+- `SearchResult` に `scroll_id` を追加（構造体リテラルの更新が必要）；Postgres の配列・`uuid` などは読み取りエラーに；`full` は search/graph/tsdb クレートを含むがドライバーは feature ごとに有効化；設定は INI のみ（YAML/ENV/toml は未実装）。
+
 ## [1.6.2] — 2026-11-04
 
 ### セキュリティ

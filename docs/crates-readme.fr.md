@@ -17,7 +17,7 @@ Ou dans le `Cargo.toml`：
 
 ```toml
 [dependencies]
-bee_rust = "1.6.2"
+bee_rust = "1.7.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -53,11 +53,11 @@ Un projet entièrement exécutable se trouve dans [examples/hello](https://githu
 
 ## Feature flags
 
-`search`, `graph` et `tsdb` **ne font pas partie** du `full` par défaut — activez-les explicitement.
+`search`, `graph` et `tsdb` font partie de l'ensemble `full` par défaut ; leurs pilotes de stockage restent activés par feature.
 
 | Feature | Ce que ça tire | Description |
 |---------|-----------|-------|
-| `full` *(défaut)* | router, orm, kv, config, logs, cache, session, security, template | tout-en-un |
+| `full` *(défaut)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | tout-en-un |
 | `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Cœur Web : routage + contrôleurs + chaîne de filtres |
 | `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + pooling + migrations + relations |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | transmet un backend `bee_orm` via `bee_rust` (hors `full`) |
@@ -65,10 +65,10 @@ Un projet entièrement exécutable se trouve dans [examples/hello](https://githu
 | `kv` | bee_kv | Abstraction KV |
 | `cache` | bee_cache, bee_config | Abstraction de cache |
 | `session` | bee_session, bee_cache | sessions (Memory/Redis implémenté ; Cookie/Database prévus) |
-| `config` | bee_config | INI / YAML / ENV + rechargement à chaud |
+| `config` | bee_config | INI + rechargement à chaud |
 | `logs` | bee_logs | journalisation par niveau + tracing |
 | `template` | bee_template | templates tera |
-| `security` | bee_router/security | 27 filtres de détection d'attaques |
+| `security` | bee_router/security | 32 filtres de détection d'attaques |
 | `search` | bee_search | Elasticsearch / OpenSearch / ClickHouse |
 | `graph` | bee_graph | Neo4j / NebulaGraph / ArangoDB |
 | `tsdb` | bee_tsdb | InfluxDB / Apache IoTDB / QuestDB |
@@ -76,7 +76,7 @@ Un projet entièrement exécutable se trouve dans [examples/hello](https://githu
 Cœur minimal (sans ORM ni pilotes de base de données)：
 
 ```toml
-bee_rust = { version = "1.6.2", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.7.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## Sous-crates
@@ -102,7 +102,7 @@ Le framework est un ensemble de crates utilisables indépendamment ; `bee_rust` 
 Ils peuvent aussi être dépendus séparément — par exemple, juste un client Elasticsearch：
 
 ```toml
-bee_search = { version = "1.6.2", features = ["elasticsearch"] }
+bee_search = { version = "1.7.0", features = ["elasticsearch"] }
 ```
 
 ## Bases de données prises en charge

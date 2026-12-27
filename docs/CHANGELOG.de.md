@@ -4,6 +4,25 @@
 
 > Versionierung: Solange das Projekt 1.x ist, können Minor-Releases API-brechende Änderungen enthalten; pinnen Sie eine exakte Version, wenn Sie `OrmError` erschöpfend matchen. Siehe 1.3.0 und 1.6.0.
 
+## [1.7.0] — 2026-12-27
+
+### Neu hinzugefügt
+- `bee_router`: Die MVC-Pipeline lässt sich jetzt am Router mounten — `Router::context(ContextConfig::new(cache, templates))` plus `ns.controller(path, ctrl)` führt Session-Wiederherstellung, Filter, `prepare` / `handle` / `finish` sowie Session-Speichern / `Set-Cookie` für jede HTTP-Methode aus. `ContextConfig` trägt TTL, Filter und `CookieOptions` (`Secure` / `SameSite` / `Path`).
+- `bee_orm`: `#[bee(index)]` und `#[bee(unique)]` erzeugen `IndexDef`-Metadaten über `Model::indexes()`; `migrate` legt `{table}_{column}_idx` / `_uniq`-Indizes an (SQLite/Postgres `IF NOT EXISTS`, MySQL über `information_schema.statistics`).
+- `bee_config`: INI-Laden überschreibt mit einem Runmode-Abschnitt — `BEE_RUNMODE` (oder `runmode` in `[default]`) wählt `[dev]` / `[prod]`; `#[config(crate = "…")]` löst den Derive über einen Re-Export auf; generierter Code nutzt ein re-exportiertes `serde_json`.
+- `bee_search`: `SearchEngine::search_scroll` und `SearchResult::scroll_id` für Elasticsearch/OpenSearch-Scroll-Cursor; `InfluxDB::with_token`, `Neo4j::with_basic_auth`, `ArangoDB::with_basic_auth` für authentifizierte Server.
+- `bee_rust`: Feature-Durchreichungen für alle Speicher-Backends (`kv-*`, `cache-*`, `search-*`, `graph-*`, `tsdb-*`); `full` enthält jetzt die Crates `search`, `graph` und `tsdb`.
+
+### Sicherheit
+- `bee_session`: Session-Cache-Keys sind mit `bee:sess:{id}` namespaced; `bee_router`: `is_safe_redirect_url` lehnt Backslashes ab und schließt die `/\evil.com`-Open-Redirect-Lücke.
+- `bee_orm`: `order_by` validiert `column [ASC|DESC]`, `filter_contains` escaped `%`/`_`/`!` (`ESCAPE '!'`), Postgres meldet nicht unterstützte Typen/Dekodierfehler als `QueryError` statt `NULL`; ClickHouse escaped Bezeichner mit Backticks.
+
+### Geändert
+- Abgelaufene Session-Cookies speichern keine leere Session mehr; `MemoryCache` räumt abgelaufene Einträge alle 256 Schreibvorgänge auf; SQLite-Dateipools setzen `busy_timeout=5s` + WAL; `QuerySet` bindet `LIMIT`/`OFFSET` als Parameter; QuestDB `write_batch` lehnt gemischte Schemata ab; der Latency-Response-Cache-Key ist 128 Bit; `bee_cli run --watch` beendet die gesamte Prozessgruppe; gemeinsame Redis/Memcache-Verbindungslogik liegt in `bee_cache::shared` (`bee_kv` nutzt sie mit).
+
+### Einschränkungen
+- `SearchResult` hat ein neues Feld `scroll_id`; Postgres-Arrays/`uuid` & Co. liefern jetzt Lesefehler; `full` enthält die search/graph/tsdb-Crates, Treiber bleiben opt-in; Config unterstützt nur INI (kein YAML/ENV/toml).
+
 ## [1.6.2] — 2026-11-04
 
 ### Sicherheit

@@ -27,6 +27,29 @@ impl Controller for UserController {
 }
 ```
 
+### 라우터에 컨트롤러 마운트
+
+`Router::context(ContextConfig::new(cache, templates))`로 파이프라인 자원을 주고 `ns.controller(path, ctrl)`로 컨트롤러를 마운트(모든 HTTP 메서드)하면 Session 복원, 필터, `prepare` / `handle` / `finish`, Session 저장 / `Set-Cookie`가 실행됩니다. `ContextConfig`는 TTL, 필터, `CookieOptions`(`Secure` / `SameSite` / `Path`)를 가집니다.
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::MemoryCache;
+use bee_template::TemplateEngine;
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let templates = Arc::new(TemplateEngine::new(std::path::Path::new("templates"))?);
+let config = ContextConfig::new(cache, templates)
+    .ttl(Duration::from_secs(3600))
+    .filter(SecurityFilter::new())
+    .cookie_options(CookieOptions { path: "/".into(), same_site: SameSite::Lax, secure: true });
+let app = Router::new()
+    .context(config)
+    .ns("/api/v1", |ns| ns.controller("/users", UserController))
+    .build();
+```
+
+
 ### 라우팅 등록
 
 ```rust
@@ -86,7 +109,6 @@ let app = Router::new()
 - `ctx.redirect()` — 리다이렉트
 - `ctx.abort()` — 요청 중단
 - `ctx.session` — 세션 접근
-- `ctx.params` — 경로 파라미터
 
 ### 지연 예산 및 캐시 폴백
 
@@ -121,12 +143,12 @@ async fn feed() -> impl IntoResponse {
 
 ## 보안 감지 (`security` feature)
 
-[security-rust](https://crates.io/crates/security-rust) 기반의 공격 감지 필터로, XSS, SQL 인젝션, 명령어 인젝션, SSRF 등 27가지 공격 유형을 다룹니다:
+[security-rust](https://crates.io/crates/security-rust) 기반의 공격 감지 필터로, XSS, SQL 인젝션, 명령어 인젝션, SSRF 등 32가지 공격 유형을 다룹니다:
 
 ```rust
 use bee_rust::prelude::*;
 
-let security = SecurityFilter::new();  // 27개 탐지기 모두 켜짐
+let security = SecurityFilter::new();  // 32개 탐지기 모두 켜짐
 ```
 
 `Cargo.toml`에서 활성화:
@@ -220,6 +242,10 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
 > 쓰기 두 형태: `insert()`는 영향받은 행 수(`u64`)를, `create()`는 삽입 후 행을 되읽어 `auto` 기본 키·기본값이 채워진 인스턴스를 반환합니다(되읽기 실패 시 `NotFound`)——키가 필요하면 `create()`(아래 m2m 예시).
 
 > 마이그레이션 사용 가능: `bee_orm::migrate`(`create_table` / `add_missing_columns` / `sync`)가 방언별 DDL을 생성합니다 — 테이블 생성과 누락 컬럼 추가만 하고, 삭제나 변경은 하지 않습니다. 관계 읽기는 `belongs_to`, has_many(`children*`), many-to-many(`m2m`)를 지원합니다. `#[bee(fk = …)]`는 외래 키 DDL을 생성합니다: postgres와 sqlite(bundled 빌드)는 강제하고, mysql은 테이블 수준 외래 키를 opt-in으로 켤 수 있습니다(아래).
+>
+> 인덱스: `#[bee(index)]` / `#[bee(unique)]`가 `Model::indexes()`의 `IndexDef`를 생성하고 `create_table` / `sync` / `add_missing_columns`가 `{table}_{column}_idx` / `_uniq`를 생성(SQLite/Postgres `IF NOT EXISTS`, MySQL `information_schema.statistics`).
+>
+> 안전성: `order_by`는 `column [ASC|DESC]` 검증; `filter_contains`는 `%`/`_`/`!` 이스케이프(`ESCAPE '!'`); 실행 SQL은 `LIMIT`/`OFFSET` 바인딩; SQLite는 `busy_timeout=5s` + WAL; Postgres는 미지원 타입/디코드 실패에 `QueryError`.
 
 ### 다대다(`m2m`)
 
@@ -362,8 +388,10 @@ let rows = db.query("SELECT ...", &[]).await?;
 ## 설정 관리 (bee_config)
 
 ```rust
-#[derive(Config)]
-#[config(file = "conf/app.conf")]
+use bee_config::{Config, ConfigSource};
+
+#[derive(serde::Deserialize, Config)]
+#[config(crate = "bee_rust::bee_config")]  // omit if bee_config is a direct dependency
 struct AppConfig {
     app_name: String,
     http_port: u16,
@@ -372,6 +400,8 @@ struct AppConfig {
 
 let cfg = AppConfig::load("conf/app.conf")?;
 ```
+
+> INI 로딩은 `[default]`를 읽고 `BEE_RUNMODE` 또는 `[default]`의 `runmode`가 선택한 섹션(`[dev]` / `[prod]`)으로 덮어씁니다; `#[config(crate = "…")]`는 재엑스포트 경로를 해석합니다.
 
 ## 스토리지 엔진
 
@@ -424,15 +454,20 @@ use bee_search::SearchEngine;
 use bee_search::elasticsearch::Elasticsearch;   // feature `elasticsearch` 필요
 let engine = Elasticsearch::new("http://localhost:9200");   // 동기 생성자 (`?` 불필요)
 let result = engine.search("my_index", serde_json::json!({"query": {"match_all": {}}})).await?;
+let page = engine.search_scroll("my_index", serde_json::json!({"query": {"match_all": {}}}), "5m").await?;
+if let Some(scroll_id) = page.scroll_id {
+    let next = engine.scroll(scroll_id).await?;
+}
 ```
 
-> 나머지 드라이버도 사용법이 같고 모두 opt-in입니다: `opensearch`, `clickhouse`(동일한 이름의 feature).
+> 나머지 드라이버도 사용법이 같고 모두 opt-in입니다: `opensearch`, `clickhouse`(동일한 이름의 feature). `search_scroll` / `scroll`은 Elasticsearch/OpenSearch에서 지원; ClickHouse에는 스크롤 커서가 없습니다.
 
 **그래프 데이터베이스 (구현 완료, opt-in):**
 ```rust
 use bee_graph::{GraphDB, Vertex};
 use bee_graph::neo4j::Neo4j;   // feature `neo4j` 필요
-let db = Neo4j::new("http://localhost:7474");   // 동기 생성자 (`?` 불필요)
+let db = Neo4j::new("http://localhost:7474")
+    .with_basic_auth("neo4j", "password");   // 동기 생성자 (`?` 불필요)
 let v = db.add_vertex(Vertex {
     id: "p1".into(),
     label: "Person".into(),
@@ -440,13 +475,14 @@ let v = db.add_vertex(Vertex {
 }).await?;
 ```
 
-> 나머지 드라이버도 사용법이 같고 모두 opt-in입니다: `nebulagraph`, `arangodb`(동일한 이름의 feature).
+> 나머지 드라이버도 사용법이 같고 모두 opt-in입니다: `nebulagraph`, `arangodb`(동일한 이름의 feature). Neo4j/ArangoDB는 인증 서버를 위해 `.with_basic_auth(user, pass)`를 지원합니다.
 
 **시계열 데이터베이스 (구현 완료, opt-in):**
 ```rust
 use bee_tsdb::{Point, TimeSeriesDB};
 use bee_tsdb::influxdb::InfluxDB;   // feature `influxdb` 필요
-let tsdb = InfluxDB::new("http://localhost:8086");   // 동기 생성자 (`?` 불필요)
+let tsdb = InfluxDB::new("http://localhost:8086")
+    .with_token("my-api-token");   // 동기 생성자 (`?` 불필요)
 tsdb.write_point(Point {
     measurement: "cpu".into(),
     tags: [("host".to_string(), "srv1".to_string())].into_iter().collect(),
@@ -455,7 +491,7 @@ tsdb.write_point(Point {
 }).await?;
 ```
 
-> 나머지 드라이버도 사용법이 같고 모두 opt-in입니다: `iotdb`, `questdb`(동일한 이름의 feature).
+> 나머지 드라이버도 사용법이 같고 모두 opt-in입니다: `iotdb`, `questdb`(동일한 이름의 feature). `InfluxDB`는 `.with_token(token)`으로 v2 API 토큰을 전송; QuestDB `write_batch`는 배치 내 measurement/열 집합이 같아야 합니다(아니면 `WriteError`).
 
 ## Session
 

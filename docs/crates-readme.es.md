@@ -17,7 +17,7 @@ O añádelo al `Cargo.toml`：
 
 ```toml
 [dependencies]
-bee_rust = "1.6.2"
+bee_rust = "1.7.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -53,11 +53,11 @@ Hay un proyecto completamente ejecutable en [examples/hello](https://github.com/
 
 ## Feature flags
 
-`search`, `graph` y `tsdb` **no forman parte** del `full` por defecto: actívalos explícitamente.
+`search`, `graph` y `tsdb` forman parte del conjunto `full` por defecto; sus drivers de almacenamiento se siguen activando por feature.
 
 | Feature | Lo que incluye | Descripción |
 |---------|-----------|-------|
-| `full` *(por defecto)* | router, orm, kv, config, logs, cache, session, security, template | todo en uno |
+| `full` *(por defecto)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | todo en uno |
 | `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Núcleo Web: enrutado + controladores + cadena de filtros |
 | `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + pooling + migraciones + relaciones |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | reenvía un backend de `bee_orm` a través de `bee_rust` (no está en `full`) |
@@ -65,10 +65,10 @@ Hay un proyecto completamente ejecutable en [examples/hello](https://github.com/
 | `kv` | bee_kv | Abstracción KV |
 | `cache` | bee_cache, bee_config | Abstracción de caché |
 | `session` | bee_session, bee_cache | sesiones (Memory/Redis implementado; Cookie/Database planificados) |
-| `config` | bee_config | INI / YAML / ENV + recarga en caliente |
+| `config` | bee_config | INI + recarga en caliente |
 | `logs` | bee_logs | logging por niveles + tracing |
 | `template` | bee_template | plantillas tera |
-| `security` | bee_router/security | 27 filtros de detección de ataques |
+| `security` | bee_router/security | 32 filtros de detección de ataques |
 | `search` | bee_search | Elasticsearch / OpenSearch / ClickHouse |
 | `graph` | bee_graph | Neo4j / NebulaGraph / ArangoDB |
 | `tsdb` | bee_tsdb | InfluxDB / Apache IoTDB / QuestDB |
@@ -76,7 +76,7 @@ Hay un proyecto completamente ejecutable en [examples/hello](https://github.com/
 Núcleo mínimo (sin ORM ni drivers de base de datos)：
 
 ```toml
-bee_rust = { version = "1.6.2", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.7.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## Sub-crates
@@ -102,7 +102,7 @@ El framework es un conjunto de crates usables de forma independiente; `bee_rust`
 También pueden usarse por separado; por ejemplo, solo un cliente de Elasticsearch：
 
 ```toml
-bee_search = { version = "1.6.2", features = ["elasticsearch"] }
+bee_search = { version = "1.7.0", features = ["elasticsearch"] }
 ```
 
 ## Bases de datos compatibles

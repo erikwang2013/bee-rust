@@ -4,6 +4,25 @@
 
 > संस्करणन: जब तक प्रोजेक्ट 1.x है, माइनर रिलीज़ में API-तोड़ने वाले बदलाव हो सकते हैं; यदि आप `OrmError` पर exhaustive match करते हैं तो सटीक संस्करण पिन करें। 1.3.0 और 1.6.0 देखें।
 
+## [1.7.0] — 2026-12-27
+
+### जोड़ा गया
+- `bee_router`: MVC पाइपलाइन अब राउटर पर माउंट होती है — `Router::context(ContextConfig::new(cache, templates))` + `ns.controller(path, ctrl)` हर HTTP मेथड पर Session रिस्टोर, फ़िल्टर, `prepare` / `handle` / `finish` और Session सेव / `Set-Cookie` चलाते हैं। `ContextConfig` में TTL, फ़िल्टर और `CookieOptions` (`Secure` / `SameSite` / `Path`) हैं।
+- `bee_orm`: `#[bee(index)]` / `#[bee(unique)]` `Model::indexes()` से `IndexDef` मेटाडेटा देते हैं; `migrate` `{table}_{column}_idx` / `_uniq` इंडेक्स बनाता है (SQLite/Postgres `IF NOT EXISTS`, MySQL `information_schema.statistics`)।
+- `bee_config`: INI लोडिंग runmode सेक्शन से ओवरराइड करती है (`BEE_RUNMODE` या `[default]` का `runmode` `[dev]` / `[prod]` चुनता है); `#[config(crate = "…")]`; जनरेटेड कोड पुनः-निर्यात किए `serde_json` का उपयोग करता है।
+- `bee_search`: `search_scroll` और `SearchResult::scroll_id` Elasticsearch/OpenSearch कर्सर के लिए; `InfluxDB::with_token`, `Neo4j::with_basic_auth`, `ArangoDB::with_basic_auth` प्रमाणीकृत सर्वर के लिए।
+- `bee_rust`: हर स्टोरेज बैकएंड के feature पास-थ्रू (`kv-*`, `cache-*`, `search-*`, `graph-*`, `tsdb-*`); `full` में अब `search`, `graph`, `tsdb` crates शामिल हैं।
+
+### सुरक्षा
+- `bee_session`: Session कैश कुंजियों में नेमस्पेस (`bee:sess:{id}`); `bee_router`: `is_safe_redirect_url` बैकस्लैश अस्वीकार करता है और `/\evil.com` ओपन-रीडायरेक्ट बंद करता है।
+- `bee_orm`: `order_by` `column [ASC|DESC]` जाँचता है, `filter_contains` `%`/`_`/`!` को एस्केप करता है (`ESCAPE '!'`), Postgres असमर्थित प्रकार/डिकोड विफलता पर `NULL` की जगह `QueryError` देता है; ClickHouse बैकटिक एस्केप करता है।
+
+### बदला गया
+- पुरानी Session कुकी अब खाली Session सेव नहीं करती; `MemoryCache` हर 256 लेखन पर समाप्त प्रविष्टियाँ साफ़ करता है; SQLite फ़ाइल पूल `busy_timeout=5s` + WAL सेट करते हैं; `QuerySet` निष्पादन SQL में `LIMIT`/`OFFSET` को पैरामीटर बांधता है; QuestDB `write_batch` मिश्रित स्कीमा अस्वीकार करता है; latency रिस्पॉन्स कैश कुंजी 128-बिट है; `bee_cli run --watch` पूरे प्रोसेस ग्रुप को समाप्त करता है; साझा Redis/Memcache कनेक्शन कोड `bee_cache::shared` में है (जिसे `bee_kv` पुनः उपयोग करता है)।
+
+### सीमाएँ
+- `SearchResult` में `scroll_id` फ़ील्ड जुड़ा; Postgres के असमर्थित प्रकार (array, `uuid`, …) अब त्रुटि देते हैं; `full` में search/graph/tsdb crates हैं पर ड्राइवर opt-in हैं; कॉन्फ़िग केवल INI पढ़ता है (YAML/ENV/toml नहीं)।
+
 ## [1.6.2] — 2026-11-04
 
 ### सुरक्षा

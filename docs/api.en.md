@@ -27,6 +27,32 @@ impl Controller for UserController {
 }
 ```
 
+### Mounting a Controller
+
+Give the router its pipeline resources with `Router::context(ContextConfig::new(cache, templates))`, then mount the controller with `ns.controller(path, ctrl)` (every HTTP method). Each request runs the full `dispatch` pipeline: session restore → filter `before` → `prepare` → `handle` → filter `after` → `finish` → session persist and `Set-Cookie`:
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::MemoryCache;
+use bee_template::TemplateEngine;
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let templates = Arc::new(TemplateEngine::new(std::path::Path::new("templates"))?);
+let config = ContextConfig::new(cache, templates)
+    .ttl(Duration::from_secs(3600))
+    .filter(SecurityFilter::new())          // optional: run in registration order
+    .cookie_options(CookieOptions {          // optional: Secure on HTTPS
+        path: "/".into(),
+        same_site: SameSite::Lax,
+        secure: true,
+    });
+let app = Router::new()
+    .context(config)
+    .ns("/api/v1", |ns| ns.controller("/users", UserController))
+    .build();
+```
+
 ### Route Registration
 
 ```rust
@@ -85,8 +111,8 @@ let app = Router::new()
 - `ctx.json()` / `ctx.text()` / `ctx.html()` — response output
 - `ctx.redirect()` — redirection
 - `ctx.abort()` — request interruption
-- `ctx.session` — session access
-- `ctx.params` — path parameters
+- `ctx.session` / `ctx.session_mut()` — session access
+- `ctx.set_header()` — set a response header (name and value are validated)
 
 ### Latency budget and cache fallback
 
@@ -121,12 +147,12 @@ Cache contract:
 
 ## Security Detection (`security` feature)
 
-Attack detection powered by [security-rust](https://crates.io/crates/security-rust), covering XSS, SQL injection, command injection, SSRF, and 23 other attack types via 27 detectors:
+Attack detection powered by [security-rust](https://crates.io/crates/security-rust), covering XSS, SQL injection, command injection, SSRF, and 23 other attack types via 32 detectors:
 
 ```rust
 use bee_rust::prelude::*;
 
-let security = SecurityFilter::new();  // all 27 detectors enabled
+let security = SecurityFilter::new();  // all 32 detectors enabled
 ```
 
 Enable in `Cargo.toml`:
@@ -220,6 +246,10 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
 > Two write forms: `insert()` returns affected rows (`u64`); `create()` inserts and reads the row back, returning the instance with the `auto` primary key / defaults filled in (`NotFound` when the row cannot be read back) — reach for `create()` whenever the primary key is needed (see the m2m example below).
 
 > Migrations are available: `bee_orm::migrate` (`create_table` / `add_missing_columns` / `sync`) renders dialect-aware DDL, creating tables and adding missing columns — never dropping or altering. Relation reads cover `belongs_to`, has_many (`children*`), and many-to-many (`m2m`). `#[bee(fk = …)]` emits FK DDL: postgres and sqlite (bundled build) enforce the reference, mysql can opt into table-level foreign keys (below).
+>
+> Indexes and unique constraints: `#[bee(index)]` / `#[bee(unique)]` on a field emit `IndexDef` metadata via `Model::indexes()`; `create_table` / `sync` / `add_missing_columns` create `{table}_{column}_idx` / `_uniq` indexes (SQLite/Postgres `IF NOT EXISTS`, MySQL via `information_schema.statistics`; columns added later are indexed by the same run).
+>
+> Query and read safety: `order_by` accepts only `column [ASC|DESC]` items (invalid clauses return `InvalidField` at execution); `filter_contains` escapes `%`, `_`, and `!` with `ESCAPE '!'`; execution SQL binds `LIMIT` / `OFFSET` as parameters (`to_sql()` keeps literals for debugging). SQLite file pools set a 5 s `busy_timeout` and WAL on every connection; Postgres returns `QueryError` for unsupported column types (arrays, `uuid`, …) and failed decodes instead of silently reading `NULL`.
 
 ### Many-to-many (`m2m`)
 
@@ -362,8 +392,10 @@ let rows = db.query("SELECT ...", &[]).await?;
 ## Config (bee_config)
 
 ```rust
-#[derive(Config)]
-#[config(file = "conf/app.conf")]
+use bee_config::{Config, ConfigSource};
+
+#[derive(serde::Deserialize, Config)]
+#[config(crate = "bee_rust::bee_config")]  // with bee_rust only; omit if bee_config is a direct dependency
 struct AppConfig {
     app_name: String,
     http_port: u16,
@@ -372,6 +404,8 @@ struct AppConfig {
 
 let cfg = AppConfig::load("conf/app.conf")?;
 ```
+
+> INI loading: reads the `[default]` section (or top-level keys with no section header). `BEE_RUNMODE` (or the `runmode` key in `[default]`) selects a `[dev]` / `[prod]` section whose keys override `[default]`. `reload()` / `watch()` handle hot-reload.
 
 ## Storage Engines
 
@@ -424,15 +458,22 @@ use bee_search::SearchEngine;
 use bee_search::elasticsearch::Elasticsearch;   // requires feature `elasticsearch`
 let engine = Elasticsearch::new("http://localhost:9200");   // sync constructor (no `?`)
 let result = engine.search("my_index", serde_json::json!({"query": {"match_all": {}}})).await?;
+
+// Scroll paging: returns a result carrying scroll_id, then advance with scroll()
+let page = engine.search_scroll("my_index", serde_json::json!({"query": {"match_all": {}}}), "5m").await?;
+if let Some(scroll_id) = page.scroll_id {
+    let next = engine.scroll(scroll_id).await?;
+}
 ```
 
-> The other drivers work the same way and are opt-in, too: `opensearch`, `clickhouse` (features of the same name).
+> The other drivers work the same way and are opt-in, too: `opensearch`, `clickhouse` (features of the same name). `search_scroll` / `scroll` are supported by Elasticsearch and OpenSearch; ClickHouse has no scroll cursor.
 
 **Graph Database (implemented, opt-in):**
 ```rust
 use bee_graph::{GraphDB, Vertex};
 use bee_graph::neo4j::Neo4j;   // requires feature `neo4j`
-let db = Neo4j::new("http://localhost:7474");   // sync constructor (no `?`)
+let db = Neo4j::new("http://localhost:7474")   // sync constructor (no `?`)
+    .with_basic_auth("neo4j", "password");      // for authenticated servers; ArangoDB has the same method
 let v = db.add_vertex(Vertex {
     id: "p1".into(),
     label: "Person".into(),
@@ -446,7 +487,8 @@ let v = db.add_vertex(Vertex {
 ```rust
 use bee_tsdb::{Point, TimeSeriesDB};
 use bee_tsdb::influxdb::InfluxDB;   // requires feature `influxdb`
-let tsdb = InfluxDB::new("http://localhost:8086");   // sync constructor (no `?`)
+let tsdb = InfluxDB::new("http://localhost:8086")   // sync constructor (no `?`)
+    .with_token("my-api-token");                    // InfluxDB v2 API token
 tsdb.write_point(Point {
     measurement: "cpu".into(),
     tags: [("host".to_string(), "srv1".to_string())].into_iter().collect(),
@@ -455,7 +497,7 @@ tsdb.write_point(Point {
 }).await?;
 ```
 
-> The other drivers work the same way and are opt-in, too: `iotdb`, `questdb` (features of the same name).
+> The other drivers work the same way and are opt-in, too: `iotdb`, `questdb` (features of the same name). QuestDB `write_batch` requires one measurement and column set per batch and returns `WriteError` otherwise.
 
 ## Session
 

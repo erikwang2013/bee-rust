@@ -27,6 +27,29 @@ impl Controller for UserController {
 }
 ```
 
+### রাউটারে কন্ট্রোলার মাউন্ট করা
+
+`Router::context(ContextConfig::new(cache, templates))` দিয়ে পাইপলাইন রিসোর্স দিন, তারপর `ns.controller(path, ctrl)` দিয়ে কন্ট্রোলার মাউন্ট করুন (সব HTTP মেথড); প্রতিটি অনুরোধে Session পুনরুদ্ধার, ফিল্টার, `prepare` / `handle` / `finish`, Session সংরক্ষণ / `Set-Cookie` চলে। `ContextConfig`-এ TTL, ফিল্টার ও `CookieOptions` (`Secure` / `SameSite` / `Path`) থাকে।
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::MemoryCache;
+use bee_template::TemplateEngine;
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let templates = Arc::new(TemplateEngine::new(std::path::Path::new("templates"))?);
+let config = ContextConfig::new(cache, templates)
+    .ttl(Duration::from_secs(3600))
+    .filter(SecurityFilter::new())
+    .cookie_options(CookieOptions { path: "/".into(), same_site: SameSite::Lax, secure: true });
+let app = Router::new()
+    .context(config)
+    .ns("/api/v1", |ns| ns.controller("/users", UserController))
+    .build();
+```
+
+
 ### রাউট রেজিস্ট্রেশন
 
 ```rust
@@ -86,7 +109,6 @@ let app = Router::new()
 - `ctx.redirect()` — রিডাইরেক্ট
 - `ctx.abort()` — রিকোয়েস্ট বাধা
 - `ctx.session` — সেশন অ্যাক্সেস
-- `ctx.params` — পাথ প্যারামিটার
 
 ### লেটেন্সি বাজেট ও ক্যাশ ফলব্যাক
 
@@ -220,6 +242,10 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
 > লেখার দুই রূপ: `insert()` প্রভাবিত সারি (`u64`) ফেরত দেয়; `create()` ইনসার্ট করে সারি আবার পড়ে `auto` প্রাইমারি কী / ডিফল্ট ভরা ইনস্ট্যান্স ফেরত দেয় (আবার পড়তে না পারলে `NotFound`) — কী দরকার হলে সরাসরি `create()` (নিচের m2m উদাহরণ)।
 
 > মাইগ্রেশন এখন উপলব্ধ: `bee_orm::migrate` (`create_table` / `add_missing_columns` / `sync`) ডায়ালেক্ট অনুযায়ী DDL তৈরি করে — টেবিল তৈরি ও অনুপস্থিত কলাম যোগ করে, কখনো মুছে বা বদলায় না। রিলেশন পড়া `belongs_to`, has_many (`children*`) ও many-to-many (`m2m`) সমর্থন করে। `#[bee(fk = …)]` বিদেশি-কী DDL তৈরি করে: postgres ও sqlite (bundled বিল্ড) এটি প্রয়োগ করে, আর mysql opt-in-এ টেবিল-স্তরের বিদেশি-কী চালু করতে পারে (নিচে)।
+>
+> ইনডেক্স: `#[bee(index)]` / `#[bee(unique)]` `Model::indexes()`-এর মাধ্যমে `IndexDef` দেয়; `create_table` / `sync` / `add_missing_columns` `{table}_{column}_idx` / `_uniq` তৈরি করে (SQLite/Postgres `IF NOT EXISTS`, MySQL `information_schema.statistics`)।
+>
+> নিরাপত্তা: `order_by` `column [ASC|DESC]` যাচাই করে; `filter_contains` `%`/`_`/`!` এস্কেপ করে (`ESCAPE '!'`); এক্সিকিউশন `LIMIT`/`OFFSET` বাইন্ড করে; SQLite `busy_timeout=5s` + WAL সেট করে; Postgres অসমর্থিত টাইপ/ডিকোড ব্যর্থতায় `QueryError` দেয়।
 
 ### অনেক-থেকে-অনেক (`m2m`)
 
@@ -362,8 +388,10 @@ let rows = db.query("SELECT ...", &[]).await?;
 ## কনফিগ ম্যানেজমেন্ট (bee_config)
 
 ```rust
-#[derive(Config)]
-#[config(file = "conf/app.conf")]
+use bee_config::{Config, ConfigSource};
+
+#[derive(serde::Deserialize, Config)]
+#[config(crate = "bee_rust::bee_config")]  // omit if bee_config is a direct dependency
 struct AppConfig {
     app_name: String,
     http_port: u16,
@@ -372,6 +400,8 @@ struct AppConfig {
 
 let cfg = AppConfig::load("conf/app.conf")?;
 ```
+
+> INI লোডিং `[default]` পড়ে এবং `BEE_RUNMODE` বা `[default]`-এর `runmode` যে সেকশন বেছে নেয় (`[dev]` / `[prod]`) তা দিয়ে ওভাররাইড করে; `#[config(crate = "…")]` পুনঃরপ্তানি পথ সমাধান করে।
 
 ## স্টোরেজ ইঞ্জিন
 
@@ -424,15 +454,20 @@ use bee_search::SearchEngine;
 use bee_search::elasticsearch::Elasticsearch;   // feature `elasticsearch` প্রয়োজন
 let engine = Elasticsearch::new("http://localhost:9200");   // সিঙ্ক্রোনাস কনস্ট্রাক্টর (`?` ছাড়া)
 let result = engine.search("my_index", serde_json::json!({"query": {"match_all": {}}})).await?;
+let page = engine.search_scroll("my_index", serde_json::json!({"query": {"match_all": {}}}), "5m").await?;
+if let Some(scroll_id) = page.scroll_id {
+    let next = engine.scroll(scroll_id).await?;
+}
 ```
 
-> বাকি ড্রাইভারগুলোও একইভাবে কাজ করে এবং opt-in: `opensearch`, `clickhouse` (একই নামের feature)।
+> বাকি ড্রাইভারগুলোও একইভাবে কাজ করে এবং opt-in: `opensearch`, `clickhouse` (একই নামের feature)। `search_scroll` / `scroll` Elasticsearch ও OpenSearch-এ সমর্থিত; ClickHouse-এ স্ক্রল কার্সর নেই।
 
 **গ্রাফ ডেটাবেস (বাস্তবায়িত, opt-in):**
 ```rust
 use bee_graph::{GraphDB, Vertex};
 use bee_graph::neo4j::Neo4j;   // feature `neo4j` প্রয়োজন
-let db = Neo4j::new("http://localhost:7474");   // সিঙ্ক্রোনাস কনস্ট্রাক্টর (`?` ছাড়া)
+let db = Neo4j::new("http://localhost:7474")
+    .with_basic_auth("neo4j", "password");   // সিঙ্ক্রোনাস কনস্ট্রাক্টর (`?` ছাড়া)
 let v = db.add_vertex(Vertex {
     id: "p1".into(),
     label: "Person".into(),
@@ -440,13 +475,14 @@ let v = db.add_vertex(Vertex {
 }).await?;
 ```
 
-> বাকি ড্রাইভারগুলোও একইভাবে কাজ করে এবং opt-in: `nebulagraph`, `arangodb` (একই নামের feature)।
+> বাকি ড্রাইভারগুলোও একইভাবে কাজ করে এবং opt-in: `nebulagraph`, `arangodb` (একই নামের feature)। Neo4j ও ArangoDB প্রমাণীকৃত সার্ভারের জন্য `.with_basic_auth(user, pass)` সমর্থন করে।
 
 **টাইম-সিরিজ ডেটাবেস (বাস্তবায়িত, opt-in):**
 ```rust
 use bee_tsdb::{Point, TimeSeriesDB};
 use bee_tsdb::influxdb::InfluxDB;   // feature `influxdb` প্রয়োজন
-let tsdb = InfluxDB::new("http://localhost:8086");   // সিঙ্ক্রোনাস কনস্ট্রাক্টর (`?` ছাড়া)
+let tsdb = InfluxDB::new("http://localhost:8086")
+    .with_token("my-api-token");   // সিঙ্ক্রোনাস কনস্ট্রাক্টর (`?` ছাড়া)
 tsdb.write_point(Point {
     measurement: "cpu".into(),
     tags: [("host".to_string(), "srv1".to_string())].into_iter().collect(),
@@ -455,7 +491,7 @@ tsdb.write_point(Point {
 }).await?;
 ```
 
-> বাকি ড্রাইভারগুলোও একইভাবে কাজ করে এবং opt-in: `iotdb`, `questdb` (একই নামের feature)।
+> বাকি ড্রাইভারগুলোও একইভাবে কাজ করে এবং opt-in: `iotdb`, `questdb` (একই নামের feature)। `InfluxDB` `.with_token(token)` দিয়ে v2 API টোকেন পাঠায়; QuestDB `write_batch`-এ একই measurement/কলাম সেট প্রয়োজন (নাহলে `WriteError`)।
 
 ## Session
 
