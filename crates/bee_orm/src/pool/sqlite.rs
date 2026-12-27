@@ -147,7 +147,7 @@ pub struct CheckedConn {
 impl CheckedConn {
     pub fn query(&self, sql: &str, params: &[Value]) -> Result<Vec<Row>> {
         let mut stmt = self.conn.prepare(sql).map_err(query_err)?;
-        let names: Vec<String> = stmt.column_names().into_iter().map(|n| n.to_string()).collect();
+        let names: Vec<String> = stmt.column_names().map(|n| n.to_string()).collect();
         let mut rows = stmt.query(params_from_iter(params)).map_err(query_err)?;
         let mut out = Vec::new();
         while let Some(row) = rows.next().map_err(query_err)? {

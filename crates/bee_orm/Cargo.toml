@@ -28,7 +28,7 @@ chrono = ["dep:chrono", "tokio-postgres?/with-chrono-0_4", "mysql_async?/chrono"
 rust_decimal = ["dep:rust_decimal"]
 
 [dependencies.rusqlite]
-version = "0.32"
+version = "0.43"
 optional = true
 features = ["bundled"]
 
@@ -37,7 +37,7 @@ version = "0.8"
 optional = true
 
 [dependencies.r2d2_sqlite]
-version = "0.25"
+version = "0.38"
 optional = true
 
 [dependencies.tokio]
