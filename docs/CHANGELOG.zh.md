@@ -4,6 +4,15 @@
 
 > 版本策略：项目处于 1.x 期间，次版本可能包含破坏性 API 变更；如果对 `OrmError` 做穷举 match，请锁定精确版本。参见 1.3.0 与 1.6.0。
 
+## [1.7.1] — 2026-12-28
+
+### 安全
+- 依赖刷新关闭 `cargo audit` 报告的问题：`serde_json` 1.0.157、`url` 2.5.9（`form_urlencoded` 1.2.3）、`quinn-proto` 0.11.19、`quinn-udp` 0.5.16，以及 `rusqlite` 0.43 / `r2d2_sqlite` 0.38 / `libsqlite3-sys` 0.40（内置 SQLite）。
+
+### 变更
+- `bee_orm`：SQLite `CheckedConn::query` 适配 rusqlite 0.43 的 `column_names()` 迭代器返回值。
+- `bee_cache`：`MemoryCache` 清理触发改用 `is_multiple_of`（clippy）。
+
 ## [1.7.0] — 2026-12-27
 
 ### 新增

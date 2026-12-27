@@ -203,7 +203,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.7.0", features = ["full"] }
+bee_rust = { version = "1.7.1", features = ["full"] }
 ```
 
 ## Tech Stack

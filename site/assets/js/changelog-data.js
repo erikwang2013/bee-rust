@@ -1,7 +1,28 @@
 /* Bee Rust site — curated release history (source: docs/CHANGELOG.zh.md + CHANGELOG.md) */
 window.BeeChangelog = [
   {
-    version: '1.7.0', date: '2026-12-27', tag: 'latest',
+    version: '1.7.1', date: '2026-12-28', tag: 'latest',
+    zh: {
+      title: '依赖审计刷新与 SQLite 驱动升级',
+      summary: 'cargo audit 标记的 serde_json、url、quinn-proto、quinn-udp 与 rusqlite（libsqlite3-sys）升级到修复版本；SQLite 适配 rusqlite 0.43 的 column_names() 迭代器返回。',
+      items: [
+        '依赖刷新：serde_json 1.0.157、url 2.5.9（form_urlencoded 1.2.3）、quinn-proto 0.11.19、quinn-udp 0.5.16、rusqlite 0.43 / r2d2_sqlite 0.38 / libsqlite3-sys 0.40，关闭 cargo audit 报告的问题。',
+        'bee_orm：SQLite CheckedConn::query 适配 rusqlite 0.43 的 column_names() 迭代器返回。',
+        'bee_cache：MemoryCache 清理触发改用 is_multiple_of（clippy）。'
+      ]
+    },
+    en: {
+      title: 'Dependency audit refresh and SQLite driver upgrade',
+      summary: 'cargo audit flagged serde_json, url, quinn-proto, quinn-udp, and rusqlite (libsqlite3-sys) are bumped to patched releases; SQLite adapts to rusqlite 0.43 iterator-returning column_names().',
+      items: [
+        'Dependency refresh: serde_json 1.0.157, url 2.5.9 (form_urlencoded 1.2.3), quinn-proto 0.11.19, quinn-udp 0.5.16, and rusqlite 0.43 / r2d2_sqlite 0.38 / libsqlite3-sys 0.40 close cargo audit findings.',
+        'bee_orm: SQLite CheckedConn::query adapts to rusqlite 0.43 column_names() iterator return.',
+        'bee_cache: MemoryCache sweep trigger uses is_multiple_of (clippy).'
+      ]
+    }
+  },
+  {
+    version: '1.7.0', date: '2026-12-27', tag: 'mvc',
     zh: {
       title: 'MVC 管线接通与安全审计加固',
       summary: 'Controller/Session/Filter 管线接入路由，ORM 支持索引与唯一约束，SQLite 启用 WAL 与 busy_timeout，会话键隔离、开放重定向封堵、HTTP 驱动认证与共享 Redis/Memcache 连接层。',

@@ -4,6 +4,15 @@
 
 > 버전 관리: 프로젝트가 1.x인 동안 마이너 릴리스에 API 호환성을 깨는 변경이 포함될 수 있습니다. `OrmError`를 완전히 match한다면 정확한 버전을 고정하세요. 1.3.0 및 1.6.0을 참고하세요.
 
+## [1.7.1] — 2026-12-28
+
+### 보안
+- 의존성 갱신으로 `cargo audit`가 지적한 문제를 해결: `serde_json` 1.0.157, `url` 2.5.9(`form_urlencoded` 1.2.3), `quinn-proto` 0.11.19, `quinn-udp` 0.5.16, `rusqlite` 0.43 / `r2d2_sqlite` 0.38 / `libsqlite3-sys` 0.40(번들 SQLite).
+
+### 변경됨
+- `bee_orm`: SQLite `CheckedConn::query`가 rusqlite 0.43에서 반복자를 반환하는 `column_names()`에 맞춰 조정됩니다.
+- `bee_cache`: `MemoryCache` 정리 트리거가 `is_multiple_of`를 사용합니다(clippy).
+
 ## [1.7.0] — 2026-12-27
 
 ### 추가

@@ -4,6 +4,15 @@
 
 > Pemberian versi: selama proyek masih 1.x, rilis minor dapat memuat perubahan yang memutus API; pin versi persis jika Anda melakukan match `OrmError` secara menyeluruh. Lihat 1.3.0 dan 1.6.0.
 
+## [1.7.1] — 2026-12-28
+
+### Keamanan
+- Pembaruan dependensi menutup temuan `cargo audit`: `serde_json` 1.0.157, `url` 2.5.9 (`form_urlencoded` 1.2.3), `quinn-proto` 0.11.19, `quinn-udp` 0.5.16, dan `rusqlite` 0.43 / `r2d2_sqlite` 0.38 / `libsqlite3-sys` 0.40 (SQLite bawaan).
+
+### Diubah
+- `bee_orm`: `CheckedConn::query` SQLite menyesuaikan dengan `column_names()` yang mengembalikan iterator di rusqlite 0.43.
+- `bee_cache`: pemicu penyapuan `MemoryCache` menggunakan `is_multiple_of` (clippy).
+
 ## [1.7.0] — 2026-12-27
 
 ### Ditambahkan

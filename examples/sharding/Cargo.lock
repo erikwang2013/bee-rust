@@ -15,7 +15,7 @@ dependencies = [
 
 [[package]]
 name = "bee_orm"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "async-trait",
  "bee_orm_macro",
@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "bee_orm_macro"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "proc-macro2",
  "quote",
