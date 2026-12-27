@@ -4,6 +4,15 @@
 
 > バージョニング: プロジェクトが 1.x の間、マイナーリリースに API 破壊的変更が含まれる場合があります。`OrmError` を網羅的に match する場合は正確なバージョンを固定してください。1.3.0 と 1.6.0 を参照。
 
+## [1.7.1] — 2026-12-28
+
+### セキュリティ
+- 依存関係の更新により `cargo audit` が指摘した問題を解消: `serde_json` 1.0.157、`url` 2.5.9（`form_urlencoded` 1.2.3）、`quinn-proto` 0.11.19、`quinn-udp` 0.5.16、`rusqlite` 0.43 / `r2d2_sqlite` 0.38 / `libsqlite3-sys` 0.40（同梱 SQLite）。
+
+### 変更
+- `bee_orm`: SQLite の `CheckedConn::query` を rusqlite 0.43 でイテレータを返す `column_names()` に合わせました。
+- `bee_cache`: `MemoryCache` のスイープ契機が `is_multiple_of` を使用（clippy）。
+
 ## [1.7.0] — 2026-12-27
 
 ### 追加

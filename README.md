@@ -290,7 +290,7 @@ cargo run
 
 ```toml
 [dependencies]
-bee_rust = { version = "1.7.0", features = ["full"] }
+bee_rust = { version = "1.7.1", features = ["full"] }
 ```
 
 `full` 包含核心 crate 与安全过滤；存储后端按需用透传 feature 开启，例如

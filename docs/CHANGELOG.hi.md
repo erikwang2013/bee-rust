@@ -4,6 +4,15 @@
 
 > संस्करणन: जब तक प्रोजेक्ट 1.x है, माइनर रिलीज़ में API-तोड़ने वाले बदलाव हो सकते हैं; यदि आप `OrmError` पर exhaustive match करते हैं तो सटीक संस्करण पिन करें। 1.3.0 और 1.6.0 देखें।
 
+## [1.7.1] — 2026-12-28
+
+### सुरक्षा
+- निर्भरता रिफ्रेश `cargo audit` द्वारा चिह्नित समस्याओं को बंद करता है: `serde_json` 1.0.157, `url` 2.5.9 (`form_urlencoded` 1.2.3), `quinn-proto` 0.11.19, `quinn-udp` 0.5.16, और `rusqlite` 0.43 / `r2d2_sqlite` 0.38 / `libsqlite3-sys` 0.40 (बंडल्ड SQLite)।
+
+### बदला गया
+- `bee_orm`: SQLite का `CheckedConn::query` rusqlite 0.43 में `column_names()` के iterator रूप में लौटने के अनुरूप है।
+- `bee_cache`: `MemoryCache` का sweep ट्रिगर `is_multiple_of` का उपयोग करता है (clippy)।
+
 ## [1.7.0] — 2026-12-27
 
 ### जोड़ा गया

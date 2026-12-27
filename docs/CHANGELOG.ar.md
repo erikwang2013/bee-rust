@@ -4,6 +4,15 @@
 
 > الإصدارات: ما دام المشروع في 1.x، قد تتضمّن الإصدارات الثانوية تغييرات كاسرة للـ API؛ ثبّت إصدارًا محدّدًا إذا كنت تطابق `OrmError` بشكل شامل. راجع 1.3.0 و1.6.0.
 
+## [1.7.1] — 2026-12-28
+
+### الأمان
+- تحديث التبعيات يغلق المشكلات التي أبلغ عنها `cargo audit`: `serde_json` 1.0.157، `url` 2.5.9 (`form_urlencoded` 1.2.3)، `quinn-proto` 0.11.19، `quinn-udp` 0.5.16، و`rusqlite` 0.43 / `r2d2_sqlite` 0.38 / `libsqlite3-sys` 0.40 (SQLite مدمج).
+
+### تغيّر
+- `bee_orm`: يكيّف `CheckedConn::query` في SQLite إرجاع `column_names()` كمُكرِّر في rusqlite 0.43.
+- `bee_cache`: يستخدم مُشغّل تنظيف `MemoryCache` الدالة `is_multiple_of` (clippy).
+
 ## [1.7.0] — 2026-12-27
 
 ### أُضيف

@@ -4,6 +4,15 @@
 
 > সংস্করণায়ন: প্রকল্পটি 1.x থাকা অবস্থায়, মাইনর রিলিজে API-ভাঙা পরিবর্তন থাকতে পারে; আপনি যদি `OrmError` সম্পূর্ণভাবে match করেন তবে নির্দিষ্ট সংস্করণ পিন করুন। 1.3.0 এবং 1.6.0 দেখুন।
 
+## [1.7.1] — 2026-12-28
+
+### নিরাপত্তা
+- নির্ভরতা হালনাগাদ `cargo audit`-এর চিহ্নিত সমস্যাগুলো বন্ধ করে: `serde_json` 1.0.157, `url` 2.5.9 (`form_urlencoded` 1.2.3), `quinn-proto` 0.11.19, `quinn-udp` 0.5.16, এবং `rusqlite` 0.43 / `r2d2_sqlite` 0.38 / `libsqlite3-sys` 0.40 (bundled SQLite)।
+
+### যা পরিবর্তন করা হয়েছে
+- `bee_orm`: SQLite-এর `CheckedConn::query` এখন rusqlite 0.43-এর iterator-ফেরত `column_names()`-এর সাথে সামঞ্জস্যপূর্ণ।
+- `bee_cache`: `MemoryCache`-এর sweep ট্রিগার এখন `is_multiple_of` ব্যবহার করে (clippy)।
+
 ## [1.7.0] — 2026-12-27
 
 ### যা যোগ হয়েছে

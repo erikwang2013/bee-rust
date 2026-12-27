@@ -4,6 +4,15 @@
 
 > Versionnement : tant que le projet est en 1.x, les versions mineures peuvent inclure des changements cassants d'API ; épinglez une version exacte si vous faites un match exhaustif sur `OrmError`. Voir 1.3.0 et 1.6.0.
 
+## [1.7.1] — 2026-12-28
+
+### Sécurité
+- La mise à jour des dépendances corrige les alertes de `cargo audit` : `serde_json` 1.0.157, `url` 2.5.9 (`form_urlencoded` 1.2.3), `quinn-proto` 0.11.19, `quinn-udp` 0.5.16 et `rusqlite` 0.43 / `r2d2_sqlite` 0.38 / `libsqlite3-sys` 0.40 (SQLite embarqué).
+
+### Modifications
+- `bee_orm` : `CheckedConn::query` côté SQLite s'adapte au retour itérateur de `column_names()` dans rusqlite 0.43.
+- `bee_cache` : le déclencheur de nettoyage de `MemoryCache` utilise `is_multiple_of` (clippy).
+
 ## [1.7.0] — 2026-12-27
 
 ### Ajouts
