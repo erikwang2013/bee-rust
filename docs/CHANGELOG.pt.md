@@ -4,6 +4,21 @@
 
 > Versionamento: enquanto o projeto estiver em 1.x, releases menores podem incluir mudanças que quebram a API; fixe uma versão exata se você fizer match exaustivo de `OrmError`. Veja 1.3.0 e 1.6.0.
 
+## [1.8.0] — 2026-12-28
+
+### Adicionado
+- `bee_cache`: `ProtectedCache` envolve `Cache` com `get_or_load(key, ttl, loader)` no estilo cache-aside — o singleflight em processo por chave coalesce cargas concorrentes (cache breakdown), valores ausentes são cacheados com um marcador negativo e `negative_ttl` configurável (padrão 30s, penetration), e os TTLs armazenados recebem jitter via `ttl_jitter` (padrão ±10%, avalanche); `invalidate(key)` limpa os dois tipos de entrada e usa uma verificação de época para que cargas concorrentes não gravem valores obsoletos. As entradas usam os namespaces de chave reservados `bee:protect:val:` / `bee:protect:neg:`; erros do backend de cache degradam para o loader.
+- `bee_orm`: `CheckedConn` implementa `Db` para SQLite, PostgreSQL e MySQL, então operações de `Model` / `QuerySet` (incluindo o read-back de `create()`) rodam dentro da transação de `begin()` na mesma conexão reservada. Transações não commitadas ainda fazem rollback ao descartar `CheckedConn`: SQLite de forma síncrona, PostgreSQL e MySQL disparando um `ROLLBACK` best-effort no runtime Tokio atual (MySQL cai para o reset de check-out do pool sem runtime).
+- `bee_router`: middleware opt-in de idempotência/replay — `Router::idempotency(IdempotencyConfig::new(cache))` trata `Idempotency-Key` em requisições não GET/HEAD. A chave de cache opaca inclui método, path/query, Host, Authorization, Cookie, chave e corpo da requisição; respostas `2xx` concluídas até `max_body` (padrão 1 MiB) são armazenadas por `ttl` (padrão 24h; respostas com `Set-Cookie` ou `Vary` não são cacheadas) e reproduzidas com `X-Bee-Idempotency: replayed` na retentativa. Chaves inválidas retornam 400, corpos de requisição grandes demais (padrão 2 MiB) retornam 413, duplicatas concorrentes dentro do processo retornam 409 `in-progress`; operações de cache são limitadas por `cache_timeout` (padrão 2s).
+
+### Alterado
+- `bee_orm`: `CheckedConn` do MySQL mantém a conexão atrás de um mutex assíncrono interno e serializa o read-back de inserts multi-statement e o controle de transação sob um único lock; `CheckedConn` do SQLite usa um mutex interno para implementar `Db`; os helpers de conversão do PostgreSQL foram movidos para `pool/postgres/convert.rs` (sem mudança de API).
+
+### Limitações
+- O singleflight do `ProtectedCache` e a guarda de duplicatas em voo da idempotência são locais ao processo; várias instâncias ainda podem executar o mesmo loader/requisição em paralelo a menos que coordenem com `RedisLock` ou roteamento sticky. `ProtectedCache::invalidate` não oferece ordenação de versões de cache entre processos.
+- A idempotência armazena apenas respostas `2xx`, nunca respostas com `Set-Cookie` ou `Vary`; cabeçalhos hop-by-hop, `Content-Length` e `Date` são removidos e reconstruídos no replay. Apenas o cabeçalho `Idempotency-Key` é reconhecido.
+- Chamadas `Db` do `CheckedConn` do SQLite continuam síncronas e podem bloquear a task async; o rollback no drop do MySQL precisa de um runtime Tokio ativo (caso contrário, o próximo reset de check-out do pool desfaz a transação).
+
 ## [1.7.1] — 2026-12-28
 
 ### Segurança

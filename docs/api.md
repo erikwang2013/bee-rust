@@ -145,6 +145,33 @@ async fn feed() -> impl IntoResponse {
 - deadline 只约束响应，不取消 SQLite/Postgres/MySQL/Redis 的服务端工作；长轮询、SSE、下载接口应使用**未启用** `latency` 的 Router。
 - `LatencyStats::snapshot()` 返回 requests / timeouts / fallback 命中与 P50/P99（桶上界）；`max_us` 精确。
 
+### 幂等 / 重放
+
+`Router::idempotency(IdempotencyConfig::new(cache))` 是 opt-in 中间件，对携带 `Idempotency-Key` 头的非 `GET`/`HEAD` 请求生效；无该头的请求直接放行。键在边界校验：1..=128 个 ASCII 字母数字或 `-_.`；非法键返回 `400`，不执行 handler。缓存键是对 method、路径/查询串、`Host`、`Authorization`、`Cookie`、幂等键与请求体计算的不透明哈希。
+
+请求体会被缓冲以计算哈希，上限 `max_request_body`（默认 2 MiB），随后原样交给 handler；超限或读取失败返回 `413` 并带 `x-bee-idempotency: body-too-large`，不执行 handler。完成的 `2xx` 响应且精确长度 body ≤ `max_body`（默认 1 MiB）会按 `ttl`（默认 24h）存储；带 `Set-Cookie` 或 `Vary` 的响应不缓存。存储前剥离 hop-by-hop 头、`Content-Length` 与 `Date`；重放时重建 body 与 headers 并附加 `x-bee-idempotency: replayed`。同进程内重复的 in-flight 键返回 `409` 并带 `x-bee-idempotency: in-progress`；RAII guard 在完成、panic 或 drop 时释放键。缓存 get/set 受 `cache_timeout`（默认 2s）约束（get 超时/出错按 miss，set 超时/出错跳过缓存）。该层位于 router 的 30s 超时之内，`latency` 仍在最外层。
+
+配置构造器：`.ttl(Duration)`（≥1s）、`.max_body(usize)`、`.max_request_body(usize)`、`.cache_timeout(Duration)`（>0）。
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::{Cache, MemoryCache};
+use bee_router::{IdempotencyConfig, Router};
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let config = IdempotencyConfig::new(cache)
+    .ttl(Duration::from_secs(3600))
+    .max_body(512 * 1024)
+    .max_request_body(1024 * 1024)
+    .cache_timeout(Duration::from_millis(500));
+let app = Router::new()
+    .idempotency(config)
+    .ns("/api", |ns| ns.post("/orders", create_order));
+```
+
+> 限制：重复请求的 in-flight 保护是进程内的；跨进程共享缓存时可能竞态（需共享锁或按 key 路由）。仅缓存无 `Set-Cookie`/`Vary` 的 `2xx` 响应。
+
 ## 安全检测（`security` feature）
 
 基于 [security-rust](https://crates.io/crates/security-rust) 的攻击检测过滤器，覆盖 XSS、SQL 注入、命令注入、SSRF 等 32 种攻击类型：
@@ -233,7 +260,7 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
     }
     User::query().filter_eq("user_name", "bob")?.update(&pool, &[("user_name", "bobby".into())]).await?;
 
-    // 事务——先 get() 取出连接；sqlite 的 CheckedConn 为同步接口
+    // 事务——先 get() 取出连接；CheckedConn 实现了 Db（sqlite 调用仍为同步阻塞）
     let conn = pool.get()?;
     conn.begin()?;
     conn.execute("INSERT INTO users (user_name, active) VALUES (?, ?)", &[Value::from("carol"), Value::from(true)])?;
@@ -242,6 +269,8 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
     Ok(())
 }
 ```
+
+> 事务：`CheckedConn` 现已实现 `bee_orm::Db`，因此 `Model` / `QuerySet` 调用可直接运行在取出的连接上：`user.insert(&conn).await?`、`User::query().one(&conn).await?`、`user.create(&conn).await?` 均在事务内执行。事务中途 drop `CheckedConn` 会回滚：SQLite 同步执行 `ROLLBACK`；PostgreSQL/MySQL 在当前 Tokio runtime 上 spawn 一次尽力而为的 `ROLLBACK`（无 runtime 时 MySQL 回退到连接池 checkout 时的 reset）；仅跟踪由 `begin()` 开启的事务。MySQL `CheckedConn` 现使用内部异步互斥锁并串行化多语句操作；SQLite `CheckedConn` 的 `Db` 调用仍为同步阻塞。
 
 > 写入两式：`insert()` 返回受影响行数（`u64`）；`create()` 插入并回读，返回填充了 auto 主键 / 默认值的实例（读不回时报 `NotFound`）——需要主键时直接用 `create()`（见下方 m2m 示例）。
 
@@ -451,6 +480,35 @@ let v = cache.get("k").await?;
 ```
 
 > `MemcacheCache`（feature `memcache`）接口相同；TTL `Some(0)` 在 Redis 后端走 `DEL`（`SET … EX 0` 会被拒绝），memcached 后端同样按删除处理（其 0 表示永不过期）；`incr` 对非数值报序列化错误。
+
+### ProtectedCache / 缓存三防
+
+`bee_cache::ProtectedCache` 为任意 `Cache` 提供 cache-aside 保护：`ProtectedCache::new(cache)`，`.negative_ttl(Duration)` 默认 30s（>0），`.ttl_jitter(f64)` 默认 0.10（0.0–1.0）。
+
+`get_or_load(key, ttl, loader)` 的 loader 返回 `Future<Output = Result<Option<Vec<u8>>, CacheError>>`。按 key 的进程内 singleflight（防击穿）让同 key 并发调用只跑一次 loader 并共享结果；`Ok(None)` 写入 `negative_ttl` 的负标记（防穿透）；正/负 TTL 加 ± jitter（防雪崩）；缓存错误降级到 loader（get 出错按 miss，set/delete 出错忽略）。取消 leader 会唤醒等待者并清理 in-flight 槽位；`Err` 不缓存并同时传播给 leader 与等待者。
+
+`invalidate(key)` 同时删除值与负标记（忽略 `NotFound`，其余错误向上传播），并推进 epoch，使并发中的加载结果不会写回陈旧数据。
+
+保留的条目键空间为 `bee:protect:val:<key>` / `bee:protect:neg:<key>`（原生缓存的使用方、Session 与 latency 不受影响）。
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::{Cache, MemoryCache, ProtectedCache};
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let protected = ProtectedCache::new(cache)
+    .negative_ttl(Duration::from_secs(30))
+    .ttl_jitter(0.10);
+let value = protected
+    .get_or_load("user:42", Duration::from_secs(60), || async {
+        Ok(Some(b"alice".to_vec()))
+    })
+    .await?;
+protected.invalidate("user:42").await?;
+```
+
+> 限制：singleflight 为进程内；多实例部署请用 `RedisLock` 或粘性路由。invalidate 的 epoch 也是进程内的。
 
 **搜索引擎（已实现，opt-in）：**
 ```rust

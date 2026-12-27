@@ -54,6 +54,11 @@ window.BeeData = {
       version: '1.7', date: '2026-12', pet: 'smile',
       zh: { title: 'MVC 管线与安全加固', desc: '控制器/过滤器/Session 管线接入路由，ORM 索引/唯一约束，SQLite WAL，会话键隔离、开放重定向封堵、HTTP 驱动认证与共享 Redis/Memcache 连接层。' },
       en: { title: 'MVC pipeline and hardening', desc: 'Controller/Filter/Session pipeline wired to the router, ORM indexes and unique constraints, SQLite WAL, session key isolation, open-redirect fix, HTTP driver auth, and shared Redis/Memcache plumbing.' }
+    },
+    {
+      version: '1.8', date: '2026-12', pet: 'joy',
+      zh: { title: '缓存三防、事务与幂等', desc: 'ProtectedCache 单飞/负缓存/TTL 抖动/epoch 失效，CheckedConn 实现 Db 并支持事务内查询与 drop 回滚，bee_router 幂等回放中间件。' },
+      en: { title: 'Cache guards, transactions, and idempotency', desc: 'ProtectedCache singleflight/negative cache/TTL jitter/epoch invalidation, CheckedConn implements Db with in-transaction queries and drop rollback, and bee_router idempotent replay middleware.' }
     }
   ]
 };

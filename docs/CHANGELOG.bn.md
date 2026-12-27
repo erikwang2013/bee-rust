@@ -4,6 +4,21 @@
 
 > সংস্করণায়ন: প্রকল্পটি 1.x থাকা অবস্থায়, মাইনর রিলিজে API-ভাঙা পরিবর্তন থাকতে পারে; আপনি যদি `OrmError` সম্পূর্ণভাবে match করেন তবে নির্দিষ্ট সংস্করণ পিন করুন। 1.3.0 এবং 1.6.0 দেখুন।
 
+## [1.8.0] — 2026-12-28
+
+### যা যোগ হয়েছে
+- `bee_cache`: `ProtectedCache` `Cache`-কে cache-aside `get_or_load(key, ttl, loader)` দিয়ে মোড়ে — per-key প্রসেস-ভেতরের singleflight সমবর্তী লোড একত্র করে (cache breakdown), অনুপস্থিত মান নেগেটিভ মার্কার ও কনফিগারযোগ্য `negative_ttl` (ডিফল্ট 30s, penetration) দিয়ে ক্যাশ হয়, এবং সংরক্ষিত TTL-এ `ttl_jitter` (ডিফল্ট ±10%, avalanche) দিয়ে জিটার যোগ হয়; `invalidate(key)` উভয় ধরনের এন্ট্রি মুছে দেয় এবং epoch চেক ব্যবহার করে যাতে একইসঙ্গে চলা লোড পুরোনো মান সংরক্ষণ না করে। এন্ট্রিগুলো সংরক্ষিত key নেমস্পেস `bee:protect:val:` / `bee:protect:neg:` ব্যবহার করে; ক্যাশ ব্যাকএন্ডের ত্রুটি loader-এ ডিগ্রেড হয়।
+- `bee_orm`: `CheckedConn` SQLite, PostgreSQL ও MySQL-এর জন্য `Db` ইমপ্লিমেন্ট করে, তাই `Model` / `QuerySet` অপারেশন (`create()` রিড-ব্যাকসহ) `begin()` ট্রানজ্যাকশনের ভেতরে একই checkout করা কানেকশনে চলে। `CheckedConn` drop হলে uncommitted ট্রানজ্যাকশন তবুও rollback হয়: SQLite সিঙ্ক্রোনাসভাবে, PostgreSQL ও MySQL বর্তমান Tokio runtime-এ best-effort `ROLLBACK` চালিয়ে (runtime না থাকলে MySQL পুলের checkout reset-এ ফিরে যায়)।
+- `bee_router`: opt-in idempotency/replay মিডলওয়্যার — `Router::idempotency(IdempotencyConfig::new(cache))` non-GET/HEAD রিকোয়েস্টে `Idempotency-Key` হ্যান্ডেল করে। অস্বচ্ছ ক্যাশ key-তে method, path/query, Host, Authorization, Cookie, key ও request body থাকে; সম্পন্ন `2xx` রেসপন্স যেগুলো `max_body` (ডিফল্ট 1 MiB) সীমার মধ্যে, সেগুলো `ttl` (ডিফল্ট 24h; `Set-Cookie` বা `Vary` থাকা রেসপন্স ক্যাশ হয় না) ধরে সংরক্ষিত হয় এবং retry-তে `X-Bee-Idempotency: replayed` সহ পুনরায় দেওয়া হয়। অবৈধ key 400 দেয়, অতিরিক্ত বড় request body (ডিফল্ট 2 MiB) 413 দেয়, প্রসেস-ভেতরের সমবর্তী ডুপ্লিকেট 409 `in-progress` দেয়; ক্যাশ অপারেশন `cache_timeout` (ডিফল্ট 2s) দিয়ে সীমিত।
+
+### যা পরিবর্তন করা হয়েছে
+- `bee_orm`: MySQL `CheckedConn` কানেকশনটি অভ্যন্তরীণ async mutex-এর পেছনে রাখে এবং multi-statement insert read-back ও ট্রানজ্যাকশন নিয়ন্ত্রণ একই lock-এর অধীনে সিরিয়ালাইজ করে; SQLite `CheckedConn` `Db` ইমপ্লিমেন্ট করতে অভ্যন্তরীণ mutex ব্যবহার করে; PostgreSQL রূপান্তর হেল্পারগুলো `pool/postgres/convert.rs`-এ সরানো হয়েছে (কোনো API পরিবর্তন নেই)।
+
+### সীমাবদ্ধতা
+- `ProtectedCache`-এর singleflight এবং idempotency-র in-flight ডুপ্লিকেট গার্ড প্রসেস-লোকাল; `RedisLock` বা sticky routing দিয়ে সমন্বয় না করলে একাধিক ইনস্ট্যান্স একই loader/রিকোয়েস্ট সমবর্তীভাবে চালাতে পারে। `ProtectedCache::invalidate` প্রসেস-পার ক্যাশ ভার্সন ক্রম দেয় না।
+- Idempotency শুধু `2xx` রেসপন্স সংরক্ষণ করে, `Set-Cookie` বা `Vary` থাকা রেসপন্স কখনোই নয়; hop-by-hop হেডার, `Content-Length` ও `Date` বাদ দিয়ে replay-তে পুনর্গঠন করা হয়। শুধু `Idempotency-Key` হেডার মানা হয়।
+- SQLite `CheckedConn`-এর `Db` কল সিঙ্ক্রোনাসই থাকে এবং async টাস্ক ব্লক করতে পারে; MySQL-এর drop-rollback-এ সক্রিয় Tokio runtime লাগে (না থাকলে পুলের পরের checkout reset ট্রানজ্যাকশন rollback করে)।
+
 ## [1.7.1] — 2026-12-28
 
 ### নিরাপত্তা

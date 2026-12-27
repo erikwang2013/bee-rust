@@ -1,7 +1,30 @@
 /* Bee Rust site — curated release history (source: docs/CHANGELOG.zh.md + CHANGELOG.md) */
 window.BeeChangelog = [
   {
-    version: '1.7.1', date: '2026-12-28', tag: 'latest',
+    version: '1.8.0', date: '2026-12-28', tag: 'latest',
+    zh: {
+      title: '缓存三防、事务连接与幂等回放',
+      summary: 'bee_cache::ProtectedCache 提供 cache-aside 单飞加载、负缓存、TTL 抖动与 epoch 失效；ORM CheckedConn 实现 Db，可在 begin() 事务内执行 Model/QuerySet 并在 drop 时回滚；bee_router 新增幂等回放中间件，按 Idempotency-Key 重放 2xx 响应。',
+      items: [
+        'bee_cache：ProtectedCache 的 get_or_load 提供按 key 单飞（singleflight）、负缓存（默认 30s）、TTL 抖动（默认 ±10%）、invalidate epoch 失效，并保留 bee:protect: 命名空间。',
+        'bee_orm：CheckedConn 实现 Db，Model/QuerySet 操作可在 begin() 事务内执行；drop 回滚——SQLite 同步，PostgreSQL/MySQL 在 Tokio 运行时尽力而为，MySQL 以连接池重置兜底；MySQL 多语句操作在单锁下串行；跨分片事务仍不支持。',
+        'bee_router：Router::idempotency(IdempotencyConfig::new(cache)) 启用幂等回放中间件：按 Idempotency-Key 与 Host/Auth/Cookie/body 计算哈希作用域缓存键，2xx 响应回放，非法/冲突请求返回 400/409/413，cache_timeout 控制记录有效期。',
+        '测试总数更新为 530。'
+      ]
+    },
+    en: {
+      title: 'Cache guards, transactions, and idempotency replay',
+      summary: 'bee_cache::ProtectedCache adds cache-aside singleflight loading, negative caching, TTL jitter, and epoch invalidation; ORM CheckedConn implements Db so Model/QuerySet run inside begin() transactions and roll back on drop; bee_router adds idempotent replay middleware keyed by Idempotency-Key for 2xx responses.',
+      items: [
+        'bee_cache: ProtectedCache get_or_load provides per-key singleflight, negative caching (default 30s), TTL jitter (default ±10%), and invalidate epoch invalidation, reserving the bee:protect: namespace.',
+        'bee_orm: CheckedConn implements Db so Model/QuerySet operations run inside begin() transactions; drop rolls back — synchronously on SQLite, best-effort on the Tokio runtime for PostgreSQL/MySQL, with MySQL pool reset as fallback; MySQL serializes multi-statement operations under one lock; cross-shard transactions remain unsupported.',
+        'bee_router: Router::idempotency(IdempotencyConfig::new(cache)) enables idempotent replay middleware: it hashes Idempotency-Key with Host/Auth/Cookie/body into a scoped cache key, replays 2xx responses, returns 400/409/413 for invalid or conflicting requests, and bounds records with cache_timeout.',
+        'Test count updated to 530.'
+      ]
+    }
+  },
+  {
+    version: '1.7.1', date: '2026-12-28', tag: 'audit',
     zh: {
       title: '依赖审计刷新与 SQLite 驱动升级',
       summary: 'cargo audit 标记的 serde_json、url、quinn-proto、quinn-udp 与 rusqlite（libsqlite3-sys）升级到修复版本；SQLite 适配 rusqlite 0.43 的 column_names() 迭代器返回。',

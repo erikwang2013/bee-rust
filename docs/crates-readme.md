@@ -17,7 +17,7 @@ Or add it to `Cargo.toml`:
 
 ```toml
 [dependencies]
-bee_rust = "1.7.1"
+bee_rust = "1.8.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -58,8 +58,8 @@ A complete runnable project lives in [examples/hello](https://github.com/erikwan
 | Feature | Pulls in | Notes |
 |---------|----------|-------|
 | `full` *(default)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | everything |
-| `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Web core: routing + controllers + filter chain |
-| `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + pooling + migrations + relations |
+| `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Web core: routing + controllers + filter chain + idempotent replay |
+| `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + pooling + transactions + migrations + relations |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | forward a `bee_orm` backend through `bee_rust` (not in `full`) |
 | `orm-chrono` / `orm-rust_decimal` | bee_orm type mapping | forward `chrono` / `rust_decimal` field types through `bee_rust` (not in `full`) |
 | `kv-redis*` / `kv-memcached` | KV storage drivers | forward `bee_kv`'s `redis*` / `memcached` features through `bee_rust` (not in `full`) |
@@ -68,7 +68,7 @@ A complete runnable project lives in [examples/hello](https://github.com/erikwan
 | `graph-neo4j` / `graph-nebulagraph` / `graph-arangodb` | graph drivers | forward `bee_graph` features through `bee_rust` (not in `full`) |
 | `tsdb-influxdb` / `tsdb-iotdb` / `tsdb-questdb` | time-series drivers | forward `bee_tsdb` features through `bee_rust` (not in `full`) |
 | `kv` | bee_kv | KV abstraction |
-| `cache` | bee_cache, bee_config | cache abstraction |
+| `cache` | bee_cache, bee_config | cache abstraction + `ProtectedCache` (singleflight, negative cache, TTL jitter) |
 | `session` | bee_session, bee_cache | sessions (Memory/Redis implemented; Cookie/Database planned) |
 | `config` | bee_config | INI (`[default]` + runmode section overlay) + hot reload |
 | `logs` | bee_logs | levelled logging + tracing |
@@ -81,7 +81,7 @@ A complete runnable project lives in [examples/hello](https://github.com/erikwan
 Minimal core (no ORM, no database drivers):
 
 ```toml
-bee_rust = { version = "1.7.1", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.8.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## Sub-crates
@@ -91,11 +91,11 @@ The framework is a set of independently usable crates; `bee_rust` is the single 
 | Crate | What it does | Beego counterpart |
 |-------|--------------|-------------------|
 | `bee_rust` | meta crate, single entry point | — |
-| `bee_router` | routing + controllers + `Context` + filters + controller mounting (`Router::context` / `ns.controller`) + cookie options + opt-in GET/HEAD latency budget | `server/web`, `context` |
-| `bee_orm` | ORM + QuerySet + CRUD + pooling + pool status / slow-query timing + non-destructive migrations + `#[bee(index)]` / `#[bee(unique)]` + belongs_to/has_many relations + key-required sharding with `#[bee(shard_key)]` / parallel sync | `client/orm` |
+| `bee_router` | routing + controllers + `Context` + filters + controller mounting (`Router::context` / `ns.controller`) + cookie options + opt-in GET/HEAD latency budget + idempotent replay middleware (`Router::idempotency(IdempotencyConfig::new(cache))`: `Idempotency-Key`, hashed scoped cache key incl. Host/Auth/Cookie/body, 2xx replay, 400/409/413, `cache_timeout`) | `server/web`, `context` |
+| `bee_orm` | ORM + QuerySet + CRUD + pooling + pool status / slow-query timing + non-destructive migrations + `#[bee(index)]` / `#[bee(unique)]` + belongs_to/has_many relations + key-required sharding with `#[bee(shard_key)]` / parallel sync + `CheckedConn` implements `Db` (Model/QuerySet ops inside `begin()` transactions; drop rolls back: SQLite sync, PG/MySQL best-effort on Tokio runtime, MySQL pool-reset fallback); MySQL serializes multi-statement ops under one lock | `client/orm` |
 | `bee_config` | config (INI `[default]` + runmode section overlay) + hot reload | `client/config` |
 | `bee_logs` | logging | `logs` |
-| `bee_cache` | cache abstraction | `client/cache` |
+| `bee_cache` | cache abstraction + `ProtectedCache` cache-aside `get_or_load` with per-key singleflight, negative caching (default 30s), TTL jitter (default ±10%), `invalidate` epoch, reserved `bee:protect:` namespaces | `client/cache` |
 | `bee_session` | session management (Memory/Redis implemented; Cookie/Database planned) | `server/web/session` |
 | `bee_template` | template rendering | — (enhanced) |
 | `bee_kv` | KV/cache abstraction + real Redis pool & lock + status / configurable timeout / watchdog / bounded acquire / TLS·ACL / Sentinel·Cluster | `client/cache` (extended) |
@@ -107,7 +107,7 @@ The framework is a set of independently usable crates; `bee_rust` is the single 
 They can also be depended on directly — for example, just an Elasticsearch client:
 
 ```toml
-bee_search = { version = "1.7.1", features = ["elasticsearch"] }
+bee_search = { version = "1.8.0", features = ["elasticsearch"] }
 ```
 
 ## Supported databases
@@ -149,7 +149,7 @@ cargo add bee_rust
 
 ```toml
 [dependencies]
-bee_rust = "1.7.1"
+bee_rust = "1.8.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -190,8 +190,8 @@ curl http://localhost:8080/api/v1/health    # OK
 | Feature | 拉起的子 crate | 说明 |
 |---------|---------------|------|
 | `full` *(默认)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | 一站式 |
-| `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Web 核心：路由 + 控制器 + 过滤器链 |
-| `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + 连接池 + 迁移 + 关系 |
+| `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Web 核心：路由 + 控制器 + 过滤器链 + 幂等回放 |
+| `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + 连接池 + 事务 + 迁移 + 关系 |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm 后端 | 通过 `bee_rust` 转发对应 `bee_orm` 后端（不在 `full` 内） |
 | `orm-chrono` / `orm-rust_decimal` | bee_orm 类型映射 | 通过 `bee_rust` 转发 `chrono` / `rust_decimal` 字段类型（不在 `full` 内） |
 | `kv-redis*` / `kv-memcached` | KV 存储驱动 | 通过 `bee_rust` 转发 `bee_kv` 的 `redis*` / `memcached` feature（不在 `full` 内） |
@@ -200,7 +200,7 @@ curl http://localhost:8080/api/v1/health    # OK
 | `graph-neo4j` / `graph-nebulagraph` / `graph-arangodb` | 图数据库驱动 | 通过 `bee_rust` 转发 `bee_graph` feature（不在 `full` 内） |
 | `tsdb-influxdb` / `tsdb-iotdb` / `tsdb-questdb` | 时序数据库驱动 | 通过 `bee_rust` 转发 `bee_tsdb` feature（不在 `full` 内） |
 | `kv` | bee_kv | KV 统一抽象 |
-| `cache` | bee_cache, bee_config | 缓存抽象 |
+| `cache` | bee_cache, bee_config | 缓存抽象 + `ProtectedCache`（单飞、负缓存、TTL 抖动） |
 | `session` | bee_session, bee_cache | Session（Memory/Redis 已实现；Cookie/Database 规划中） |
 | `config` | bee_config | INI（`[default]` + runmode 段覆盖）+ 热更新 |
 | `logs` | bee_logs | 多级日志 + tracing |
@@ -213,7 +213,7 @@ curl http://localhost:8080/api/v1/health    # OK
 只想要最小核心（不拖 ORM、数据库驱动）：
 
 ```toml
-bee_rust = { version = "1.7.1", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.8.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## 子 Crate
@@ -223,11 +223,11 @@ bee_rust = { version = "1.7.1", default-features = false, features = ["router", 
 | Crate | 功能 | 对标 Beego |
 |-------|------|-----------|
 | `bee_rust` | 元 crate，统一入口 | — |
-| `bee_router` | 路由 + 控制器 + Context + 过滤器 + 控制器挂载（`Router::context` / `ns.controller`）+ Cookie 选项 + opt-in GET/HEAD 延迟预算 | `server/web`, `context` |
-| `bee_orm` | ORM + QuerySet + CRUD + 连接池 + 非破坏性迁移 + `#[bee(index)]` / `#[bee(unique)]` + belongs_to/has_many 关系 + 必须带分片键的分片 | `client/orm` |
+| `bee_router` | 路由 + 控制器 + Context + 过滤器 + 控制器挂载（`Router::context` / `ns.controller`）+ Cookie 选项 + opt-in GET/HEAD 延迟预算 + 幂等回放中间件（`Router::idempotency(IdempotencyConfig::new(cache))`：`Idempotency-Key`、包含 Host/Auth/Cookie/body 的哈希作用域缓存键、2xx 回放、400/409/413、`cache_timeout`） | `server/web`, `context` |
+| `bee_orm` | ORM + QuerySet + CRUD + 连接池 + 非破坏性迁移 + `#[bee(index)]` / `#[bee(unique)]` + belongs_to/has_many 关系 + 必须带分片键的分片 + `CheckedConn` 实现 `Db`（在 `begin()` 事务内执行 Model/QuerySet 操作；drop 回滚：SQLite 同步，PG/MySQL 在 Tokio 运行时尽力而为，MySQL 连接池重置兜底）；MySQL 多语句操作在单锁下串行 | `client/orm` |
 | `bee_config` | 配置管理（INI `[default]` + runmode 段覆盖）+ 热更新 | `client/config` |
 | `bee_logs` | 日志 | `logs` |
-| `bee_cache` | 缓存抽象 | `client/cache` |
+| `bee_cache` | 缓存抽象 + `ProtectedCache` cache-aside `get_or_load`（按 key 单飞、负缓存默认 30s、TTL 抖动默认 ±10%、`invalidate` epoch 失效、保留 `bee:protect:` 命名空间） | `client/cache` |
 | `bee_session` | Session 管理（Memory/Redis 已实现；Cookie/Database 规划中） | `server/web/session` |
 | `bee_template` | 模板渲染 | —（增强） |
 | `bee_kv` | KV/Cache 统一抽象 + 真实 Redis 连接池与锁 + status / 可配置超时 / watchdog | `client/cache`（扩展） |
@@ -239,7 +239,7 @@ bee_rust = { version = "1.7.1", default-features = false, features = ["router", 
 这些 crate 也可以单独依赖，例如只用一个 ES 客户端：
 
 ```toml
-bee_search = { version = "1.7.1", features = ["elasticsearch"] }
+bee_search = { version = "1.8.0", features = ["elasticsearch"] }
 ```
 
 ## 支持的数据库

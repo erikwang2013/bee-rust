@@ -141,6 +141,33 @@ async fn feed() -> impl IntoResponse {
 - تحدّ المهلة الاستجابة، لا العمل على الخادم: لا يُلغى عمل SQLite/Postgres/MySQL/Redis. مسارات long-poll وSSE والتنزيل يجب أن تستخدم Router **بدون** `latency`.
 - يبلّغ `LatencyStats::snapshot()` عن الطلبات / المهل المنتهية / إصابات الـfallback إضافةً إلى الحدود العليا لدلاء P50/P99 و`max_us` الدقيق.
 
+### Idempotency / إعادة التشغيل
+
+`Router::idempotency(IdempotencyConfig::new(cache))` برمجية وسيطة opt-in للطلبات غير `GET`/`HEAD` التي تحمل ترويسة `Idempotency-Key`؛ الطلبات التي لا تحمل الترويسة تمر كما هي. تُفحص المفاتيح عند الحدود: من 1 إلى 128 حرفًا أبجديًا رقميًا ASCII أو `-_.`؛ المفتاح غير الصالح يعيد `400` دون تشغيل المعالج. مفتاح الكاش تجزئة معتمة للطريقة والمسار/الاستعلام و`Host` و`Authorization` و`Cookie` ومفتاح التكرار وجسم الطلب.
+
+يُخزَّن جسم الطلب مؤقتًا لحساب التجزئة حتى `max_request_body` (الافتراضي 2 MiB) ثم يُسلَّم للمعالج دون تغيير؛ الجسم الأكبر من الحد أو غير القابل للقراءة يعيد `413` مع `x-bee-idempotency: body-too-large` دون تشغيل المعالج. تُخزَّن استجابات `2xx` المكتملة التي لا يتجاوز حجم جسمها الدقيق `max_body` (الافتراضي 1 MiB) لمدة `ttl` (الافتراضي 24h)؛ والاستجابات التي تحتوي `Set-Cookie` أو `Vary` لا تُخزَّن. قبل التخزين تُزال ترويسات hop-by-hop و`Content-Length` و`Date`؛ وعند الإعادة يُعاد بناء الجسم والترويسات وتُضاف `x-bee-idempotency: replayed`. الطلب المكرر لمفتاح قيد التنفيذ في العملية نفسها يعيد `409` مع `x-bee-idempotency: in-progress`؛ حارس RAII يحرّر المفتاح عند الاكتمال أو panic أو drop. عمليات get/set للكاش محدودة بـ `cache_timeout` (الافتراضي 2s؛ انتهاء مهلة/خطأ get = miss، انتهاء مهلة/خطأ set = تخطي التخزين). تقع الطبقة داخل مهلة 30s الخاصة بالراوتر، وتبقى `latency` في الطبقة الخارجية.
+
+بناة الإعداد: `.ttl(Duration)` (≥ 1s)، `.max_body(usize)`، `.max_request_body(usize)`، `.cache_timeout(Duration)` (> 0).
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::{Cache, MemoryCache};
+use bee_router::{IdempotencyConfig, Router};
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let config = IdempotencyConfig::new(cache)
+    .ttl(Duration::from_secs(3600))
+    .max_body(512 * 1024)
+    .max_request_body(1024 * 1024)
+    .cache_timeout(Duration::from_millis(500));
+let app = Router::new()
+    .idempotency(config)
+    .ns("/api", |ns| ns.post("/orders", create_order));
+```
+
+> القيود: حارس الطلبات المكررة قيد التنفيذ خاص بالعملية؛ التكرارات بين عمليات تشترك في الكاش قد تتسابق (استخدم قفلًا مشتركًا أو وجّه حسب المفتاح). لا تُخزَّن إلا استجابات `2xx` الخالية من `Set-Cookie`/`Vary`.
+
 ## كشف الأمان (feature: `security`)
 
 فلتر كشف الهجمات مبني على [security-rust](https://crates.io/crates/security-rust)، يغطي 32 نوعًا من الهجمات مثل XSS و SQL Injection و Command Injection و SSRF:
@@ -229,7 +256,7 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
     }
     User::query().filter_eq("user_name", "bob")?.update(&pool, &[("user_name", "bobby".into())]).await?;
 
-    // المعاملات — احتفظ باتصال من `get()`؛ ‏`CheckedConn` في sqlite متزامن
+    // المعاملات — احتفظ باتصال من `get()`؛ `CheckedConn` ينفّذ `Db` (استدعاءات sqlite متزامنة)
     let conn = pool.get()?;
     conn.begin()?;
     conn.execute("INSERT INTO users (user_name, active) VALUES (?, ?)", &[Value::from("carol"), Value::from(true)])?;
@@ -238,6 +265,8 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
     Ok(())
 }
 ```
+
+> المعاملات: `CheckedConn` الآن ينفّذ `bee_orm::Db`، لذا تعمل استدعاءات `Model` / `QuerySet` على اتصال المعاملة المأخوذ: `user.insert(&conn).await?` و`User::query().one(&conn).await?` و`user.create(&conn).await?` كلها تُنفَّذ داخل المعاملة. إسقاط `CheckedConn` أثناء المعاملة يُنتج rollback: SQLite ينفّذ `ROLLBACK` متزامنًا؛ وPostgreSQL/MySQL يطلقان `ROLLBACK` بأفضل جهد على runtime الـTokio الحالي (وبدون runtime يعود MySQL إلى إعادة الضبط عند check-out من المجمّع)؛ ولا تُتتبَّع إلا المعاملات التي بدأت بـ `begin()`. صار `CheckedConn` في MySQL يستخدم mutex غير متزامن داخليًا ويسلسل العمليات متعددة العبارات؛ وتبقى استدعاءات `Db` في `CheckedConn` الخاص بـSQLite متزامنة/حاجزة.
 
 > صيغتان للكتابة: `insert()` يعيد عدد الصفوف المتأثرة (`u64`)، و`create()` يُدرج ثم يعيد قراءة الصف فيعيد النسخة مع مفتاح `auto` / القيم الافتراضية (`NotFound` إذا تعذّرت إعادة القراءة) — استخدم `create()` متى احتجت المفتاح (انظر مثال m2m أدناه).
 
@@ -447,6 +476,35 @@ let v = cache.get("k").await?;
 ```
 
 > `MemcacheCache` (feature `memcache`) له الواجهة نفسها؛ TTL `Some(0)` يمر عبر `DEL` في خلفية Redis (رفض `SET … EX 0`)، ويُعامل أيضًا كحذف في memcached (حيث 0 تعني عدم الانتهاء أبدًا)؛ و`incr` على قيمة غير رقمية خطأ تسلسل.
+
+### ProtectedCache / حمايات الكاش الثلاث
+
+`bee_cache::ProtectedCache` يغلّف أي `Cache` بحماية cache-aside: `ProtectedCache::new(cache)`، و`.negative_ttl(Duration)` افتراضي 30s (> 0)، و`.ttl_jitter(f64)` افتراضي 0.10 (0.0–1.0).
+
+`get_or_load(key, ttl, loader)` يتلقى loader يعيد `Future<Output = Result<Option<Vec<u8>>, CacheError>>`. singleflight لكل مفتاح داخل العملية (منع الانهيار breakdown) يشغّل loader واحدًا للمتصلين المتزامنين على المفتاح نفسه؛ و`Ok(None)` يخزّن علامة سلبية لمدة `negative_ttl` (منع الاختراق penetration)؛ وتُضاف jitter ± إلى TTL الموجب والسالب (منع الانهيار المتزامن avalanche)؛ وأخطاء الكاش تهبط إلى الـloader (أخطاء get = miss، وأخطاء set/delete تُتجاهل). إلغاء القائد يوقظ المنتظرين ويمسح خانة in-flight؛ و`Err` لا يُخزَّن ويُمرَّر إلى القائد والمنتظرين.
+
+`invalidate(key)` يحذف القيمة والعلامة السلبية (يتجاهل `NotFound` ويمرّر الأخطاء الأخرى) ويقدّم epoch حتى لا تخزّن التحميلات المتسابقة نتائج قديمة.
+
+نطاقات مفاتيح محجوزة: `bee:protect:val:<key>` / `bee:protect:neg:<key>` (مستخدمو الكاش الخام والجلسات وlatency غير متأثرين).
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::{Cache, MemoryCache, ProtectedCache};
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let protected = ProtectedCache::new(cache)
+    .negative_ttl(Duration::from_secs(30))
+    .ttl_jitter(0.10);
+let value = protected
+    .get_or_load("user:42", Duration::from_secs(60), || async {
+        Ok(Some(b"alice".to_vec()))
+    })
+    .await?;
+protected.invalidate("user:42").await?;
+```
+
+> القيود: singleflight خاص بالعملية؛ عبر النسخ استخدم `RedisLock` أو التوجيه اللاصق. وepoch الإبطال خاص بالعملية أيضًا.
 
 **محرك البحث (مُنفَّذ، opt-in):**
 ```rust

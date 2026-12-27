@@ -141,6 +141,33 @@ Contrato do cache:
 - O deadline limita a resposta, não o trabalho no servidor: trabalho em SQLite/Postgres/MySQL/Redis não é cancelado. Rotas de long-poll, SSE e download devem usar um Router **sem** `latency`.
 - `LatencyStats::snapshot()` relata requisições / timeouts / hits de fallback, além dos limites superiores dos buckets P50/P99 e do `max_us` exato.
 
+### Idempotência / replay
+
+`Router::idempotency(IdempotencyConfig::new(cache))` é um middleware opt-in para requisições que não são `GET`/`HEAD` e trazem o cabeçalho `Idempotency-Key`; requisições sem esse cabeçalho passam direto. As chaves são validadas na fronteira: 1–128 caracteres ASCII alfanuméricos ou `-_.`; chaves inválidas retornam `400` sem executar o handler. A chave de cache é um hash opaco de método, caminho/query, `Host`, `Authorization`, `Cookie`, da chave de idempotência e do corpo da requisição.
+
+O corpo da requisição é bufferizado para o hash, até `max_request_body` (2 MiB por padrão), e então entregue inalterado ao handler; corpos grandes demais ou ilegíveis retornam `413` com `x-bee-idempotency: body-too-large` sem executar o handler. Respostas `2xx` concluídas com tamanho exato do corpo ≤ `max_body` (1 MiB por padrão) são armazenadas por `ttl` (24h por padrão); respostas com `Set-Cookie` ou `Vary` não são cacheadas. Antes de armazenar, cabeçalhos hop-by-hop, `Content-Length` e `Date` são removidos; o replay reconstrói o corpo e os cabeçalhos e adiciona `x-bee-idempotency: replayed`. Uma requisição duplicada para uma chave em andamento no mesmo processo retorna `409` com `x-bee-idempotency: in-progress`; um guard RAII libera a chave ao concluir, em pânico ou ao fazer drop. get/set do cache são limitados por `cache_timeout` (2s por padrão; timeout/erro de get = miss, timeout/erro de set = pula o cache). A camada fica dentro do timeout de 30s do router, enquanto `latency` permanece na camada mais externa.
+
+Builders de configuração: `.ttl(Duration)` (≥ 1s), `.max_body(usize)`, `.max_request_body(usize)`, `.cache_timeout(Duration)` (> 0).
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::{Cache, MemoryCache};
+use bee_router::{IdempotencyConfig, Router};
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let config = IdempotencyConfig::new(cache)
+    .ttl(Duration::from_secs(3600))
+    .max_body(512 * 1024)
+    .max_request_body(1024 * 1024)
+    .cache_timeout(Duration::from_millis(500));
+let app = Router::new()
+    .idempotency(config)
+    .ns("/api", |ns| ns.post("/orders", create_order));
+```
+
+> Limitação: a proteção contra duplicatas em andamento é por processo; duplicatas entre processos que compartilham cache podem competir (use um lock compartilhado ou roteie pela chave). Apenas respostas `2xx` sem `Set-Cookie`/`Vary` são cacheadas.
+
 ## Detecção de segurança (feature `security`)
 
 Filtro de detecção de ataques baseado em [security-rust](https://crates.io/crates/security-rust), cobrindo 32 tipos de ataque, incluindo XSS, injeção de SQL, injeção de comandos e SSRF:
@@ -229,7 +256,7 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
     }
     User::query().filter_eq("user_name", "bob")?.update(&pool, &[("user_name", "bobby".into())]).await?;
 
-    // Transações — mantenha uma conexão de `get()`; o `CheckedConn` do sqlite é síncrono
+    // Transações — mantenha uma conexão de `get()`; `CheckedConn` implementa `Db` (chamadas do sqlite são síncronas)
     let conn = pool.get()?;
     conn.begin()?;
     conn.execute("INSERT INTO users (user_name, active) VALUES (?, ?)", &[Value::from("carol"), Value::from(true)])?;
@@ -238,6 +265,8 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
     Ok(())
 }
 ```
+
+> Transações: `CheckedConn` agora implementa `bee_orm::Db`, então chamadas de `Model` / `QuerySet` rodam na conexão transacional obtida: `user.insert(&conn).await?`, `User::query().one(&conn).await?` e `user.create(&conn).await?` executam dentro da transação. Fazer drop de um `CheckedConn` no meio da transação reverte: SQLite executa um `ROLLBACK` síncrono; PostgreSQL e MySQL disparam um `ROLLBACK` best-effort no runtime Tokio atual (sem runtime, o MySQL recorre ao reset do pool no check-out); apenas transações iniciadas com `begin()` são rastreadas. O `CheckedConn` do MySQL agora usa um mutex assíncrono interno e serializa operações com múltiplas instruções; chamadas `Db` do `CheckedConn` do SQLite continuam síncronas/bloqueantes.
 
 > Duas formas de escrita: `insert()` retorna linhas afetadas (`u64`); `create()` insere e relê a linha, devolvendo a instância com a chave `auto` / padrões já preenchidos (`NotFound` quando não dá para reler) — use `create()` sempre que precisar da chave (veja o exemplo m2m abaixo).
 
@@ -447,6 +476,35 @@ let v = cache.get("k").await?;
 ```
 
 > `MemcacheCache` (feature `memcache`) tem a mesma interface; TTL `Some(0)` passa por `DEL` no backend Redis (`SET … EX 0` é rejeitado) e também é tratado como exclusão no memcached (lá 0 significa nunca expirar); `incr` em valor não numérico é erro de serialização.
+
+### ProtectedCache / proteções de cache
+
+`bee_cache::ProtectedCache` envolve qualquer `Cache` com proteção cache-aside: `ProtectedCache::new(cache)`, `.negative_ttl(Duration)` padrão 30s (> 0), `.ttl_jitter(f64)` padrão 0.10 (0.0–1.0).
+
+`get_or_load(key, ttl, loader)` recebe um loader que retorna `Future<Output = Result<Option<Vec<u8>>, CacheError>>`. Um singleflight por chave no processo (anti-breakdown) executa um único loader para chamadores concorrentes da mesma chave; `Ok(None)` armazena um marcador negativo por `negative_ttl` (anti-penetration); TTLs positivos e negativos recebem jitter ± (anti-avalanche); erros de cache degradam para o loader (erros de get = miss, erros de set/delete são ignorados). Cancelar o líder acorda os esperadores e limpa o slot em andamento; `Err` não é cacheado e se propaga para líder e esperadores.
+
+`invalidate(key)` apaga o valor e o marcador negativo (ignora `NotFound`, propaga outros erros) e avança uma época para que cargas em andamento não gravem resultados obsoletos.
+
+Namespaces reservados: `bee:protect:val:<key>` / `bee:protect:neg:<key>` (usuários diretos do cache, sessões e latency não são afetados).
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::{Cache, MemoryCache, ProtectedCache};
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let protected = ProtectedCache::new(cache)
+    .negative_ttl(Duration::from_secs(30))
+    .ttl_jitter(0.10);
+let value = protected
+    .get_or_load("user:42", Duration::from_secs(60), || async {
+        Ok(Some(b"alice".to_vec()))
+    })
+    .await?;
+protected.invalidate("user:42").await?;
+```
+
+> Limitação: o singleflight é por processo; entre instâncias use `RedisLock` ou roteamento sticky. A época de invalidação também é por processo.
 
 **Mecanismo de busca (implementado, opt-in):**
 ```rust

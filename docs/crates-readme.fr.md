@@ -17,7 +17,7 @@ Ou dans le `Cargo.toml`：
 
 ```toml
 [dependencies]
-bee_rust = "1.7.1"
+bee_rust = "1.8.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -58,12 +58,12 @@ Un projet entièrement exécutable se trouve dans [examples/hello](https://githu
 | Feature | Ce que ça tire | Description |
 |---------|-----------|-------|
 | `full` *(défaut)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | tout-en-un |
-| `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Cœur Web : routage + contrôleurs + chaîne de filtres |
-| `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + pooling + migrations + relations |
+| `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Cœur Web : routage + contrôleurs + chaîne de filtres + replay idempotent |
+| `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + pooling + transactions + migrations + relations |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | transmet un backend `bee_orm` via `bee_rust` (hors `full`) |
 | `orm-chrono` / `orm-rust_decimal` | bee_orm type mapping | transmet les types de champs `chrono` / `rust_decimal` via `bee_rust` (hors `full`) |
 | `kv` | bee_kv | Abstraction KV |
-| `cache` | bee_cache, bee_config | Abstraction de cache |
+| `cache` | bee_cache, bee_config | Abstraction de cache + `ProtectedCache` (singleflight, cache négatif, jitter TTL) |
 | `session` | bee_session, bee_cache | sessions (Memory/Redis implémenté ; Cookie/Database prévus) |
 | `config` | bee_config | INI + rechargement à chaud |
 | `logs` | bee_logs | journalisation par niveau + tracing |
@@ -76,7 +76,7 @@ Un projet entièrement exécutable se trouve dans [examples/hello](https://githu
 Cœur minimal (sans ORM ni pilotes de base de données)：
 
 ```toml
-bee_rust = { version = "1.7.1", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.8.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## Sous-crates
@@ -86,11 +86,11 @@ Le framework est un ensemble de crates utilisables indépendamment ; `bee_rust` 
 | Crate | Rôle | Équivalent Beego |
 |-------|--------------|-------------------|
 | `bee_rust` | méta-crate, point d'entrée unique | — |
-| `bee_router` | routage + contrôleurs + `Context` + filtres + budget de latence opt-in pour GET/HEAD | `server/web`, `context` |
-| `bee_orm` | ORM + QuerySet + CRUD + pooling + état du pool / mesure des requêtes lentes + migrations non destructives + relations belongs_to/has_many + sharding à clé obligatoire avec `#[bee(shard_key)]` / synchronisation parallèle | `client/orm` |
+| `bee_router` | routage + contrôleurs + `Context` + filtres + montage de contrôleurs (`Router::context` / `ns.controller`) + options de cookie + budget de latence opt-in pour GET/HEAD + middleware de replay idempotent (`Router::idempotency(IdempotencyConfig::new(cache))` : `Idempotency-Key`, clé de cache hachée et portée incluant Host/Auth/Cookie/body, replay 2xx, 400/409/413, `cache_timeout`) | `server/web`, `context` |
+| `bee_orm` | ORM + QuerySet + CRUD + pooling + état du pool / mesure des requêtes lentes + migrations non destructives + relations belongs_to/has_many + sharding à clé obligatoire avec `#[bee(shard_key)]` / synchronisation parallèle + `CheckedConn` implémente `Db` (opérations Model/QuerySet dans les transactions `begin()` ; drop annule : SQLite synchrone, PG/MySQL best-effort sur le runtime Tokio, repli par reset du pool MySQL) ; MySQL sérialise les opérations multi-instructions sous un même verrou | `client/orm` |
 | `bee_config` | configuration + rechargement à chaud | `client/config` |
 | `bee_logs` | journalisation | `logs` |
-| `bee_cache` | abstraction de cache | `client/cache` |
+| `bee_cache` | abstraction de cache + `ProtectedCache` cache-aside `get_or_load` avec singleflight par clé, cache négatif (30s par défaut), jitter TTL (±10 % par défaut), époque `invalidate`, espaces de noms `bee:protect:` réservés | `client/cache` |
 | `bee_session` | gestion de session (Memory/Redis implémenté ; Cookie/Database prévus) | `server/web/session` |
 | `bee_template` | rendu de templates | — (étendu) |
 | `bee_kv` | abstraction KV/cache + pool Redis réel et verrou + status / timeout configurable / watchdog / acquisition à attente bornée / TLS·ACL / Sentinel·Cluster | `client/cache` (étendu) |
@@ -102,7 +102,7 @@ Le framework est un ensemble de crates utilisables indépendamment ; `bee_rust` 
 Ils peuvent aussi être dépendus séparément — par exemple, juste un client Elasticsearch：
 
 ```toml
-bee_search = { version = "1.7.1", features = ["elasticsearch"] }
+bee_search = { version = "1.8.0", features = ["elasticsearch"] }
 ```
 
 ## Bases de données prises en charge

@@ -17,7 +17,7 @@ cargo add bee_rust
 
 ```toml
 [dependencies]
-bee_rust = "1.7.1"
+bee_rust = "1.8.0"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -58,12 +58,12 @@ curl http://localhost:8080/api/v1/health    # OK
 | Feature | যা যুক্ত করে | বিবরণ |
 |---------|-----------|-------|
 | `full` *(ডিফল্ট)* | router, orm, kv, config, logs, cache, session, security, template, search, graph, tsdb | সব একসাথে |
-| `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Web কোর: রাউটিং + কন্ট্রোলার + ফিল্টার চেইন |
-| `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + পুল + মাইগ্রেশন + রিলেশন |
+| `router` | bee_router, bee_session, bee_template, bee_config, bee_logs | Web কোর: রাউটিং + কন্ট্রোলার + ফিল্টার চেইন + idempotent রিপ্লে |
+| `orm` | bee_orm, bee_config, bee_cache | `#[derive(Model)]` + QuerySet + CRUD + পুল + ট্রানজ্যাকশন + মাইগ্রেশন + রিলেশন |
 | `orm-sqlite` / `orm-postgres` / `orm-postgres-tls` / `orm-mysql` | bee_orm backend | `bee_rust`-এর মাধ্যমে `bee_orm` ব্যাকএন্ড ফরওয়ার্ড করে (`full`-এ নেই) |
 | `orm-chrono` / `orm-rust_decimal` | bee_orm type mapping | `bee_rust`-এর মাধ্যমে `chrono` / `rust_decimal` ফিল্ড প্রকার ফরওয়ার্ড করে (`full`-এ নেই) |
 | `kv` | bee_kv | KV বিমূর্তন |
-| `cache` | bee_cache, bee_config | ক্যাশে বিমূর্তন |
+| `cache` | bee_cache, bee_config | ক্যাশে বিমূর্তন + `ProtectedCache` (singleflight, নেগেটিভ ক্যাশে, TTL জিটার) |
 | `session` | bee_session, bee_cache | সেশন (Memory/Redis বাস্তবায়িত; Cookie/Database পরিকল্পনাধীন) |
 | `config` | bee_config | INI + হট রিলোড |
 | `logs` | bee_logs | স্তরভিত্তিক লগিং + tracing |
@@ -76,7 +76,7 @@ curl http://localhost:8080/api/v1/health    # OK
 সর্বনিম্ন কোর (ORM ও ডেটাবেস ড্রাইভার ছাড়া)：
 
 ```toml
-bee_rust = { version = "1.7.1", default-features = false, features = ["router", "logs", "config"] }
+bee_rust = { version = "1.8.0", default-features = false, features = ["router", "logs", "config"] }
 ```
 
 ## সাব-ক্রেট
@@ -86,11 +86,11 @@ bee_rust = { version = "1.7.1", default-features = false, features = ["router", 
 | Crate | কাজ | Beego-তে সমতুল্য |
 |-------|--------------|-------------------|
 | `bee_rust` | মেটা ক্রেট, একক প্রবেশবিন্দু | — |
-| `bee_router` | রাউটিং + কন্ট্রোলার + `Context` + ফিল্টার + opt-in GET/HEAD লেটেন্সি বাজেট | `server/web`, `context` |
-| `bee_orm` | ORM + QuerySet + CRUD + কানেকশন পুলিং + পুল স্ট্যাটাস / ধীর-কোয়েরি টাইমিং + অবিনাশী মাইগ্রেশন + belongs_to/has_many রিলেশন + `#[bee(shard_key)]` সহ key-required শার্ডিং / সমান্তরাল sync | `client/orm` |
+| `bee_router` | রাউটিং + কন্ট্রোলার + `Context` + ফিল্টার + কন্ট্রোলার মাউন্টিং (`Router::context` / `ns.controller`) + কুকি অপশন + opt-in GET/HEAD লেটেন্সি বাজেট + idempotent রিপ্লে মিডলওয়্যার (`Router::idempotency(IdempotencyConfig::new(cache))`: `Idempotency-Key`, Host/Auth/Cookie/body সহ হ্যাশড স্কোপড ক্যাশে কী, 2xx রিপ্লে, 400/409/413, `cache_timeout`) | `server/web`, `context` |
+| `bee_orm` | ORM + QuerySet + CRUD + কানেকশন পুলিং + পুল স্ট্যাটাস / ধীর-কোয়েরি টাইমিং + অবিনাশী মাইগ্রেশন + belongs_to/has_many রিলেশন + `#[bee(shard_key)]` সহ key-required শার্ডিং / সমান্তরাল sync + `CheckedConn` `Db` বাস্তবায়ন করে (`begin()` ট্রানজ্যাকশনের ভেতরে Model/QuerySet অপারেশন; drop-এ রোলব্যাক: SQLite সিঙ্ক, PG/MySQL Tokio রানটাইমে best-effort, MySQL পুল-রিসেট ফলব্যাক); MySQL একাধিক স্টেটমেন্ট অপারেশন একটি লকের অধীনে সিরিয়াল করে | `client/orm` |
 | `bee_config` | কনফিগ + হট রিলোড | `client/config` |
 | `bee_logs` | লগিং | `logs` |
-| `bee_cache` | ক্যাশে বিমূর্তন | `client/cache` |
+| `bee_cache` | ক্যাশে বিমূর্তন + `ProtectedCache` cache-aside `get_or_load` (কী-ভিত্তিক singleflight, নেগেটিভ ক্যাশিং ডিফল্ট 30s, TTL জিটার ডিফল্ট ±10%, `invalidate` epoch, সংরক্ষিত `bee:protect:` নেমস্পেস) | `client/cache` |
 | `bee_session` | সেশন ব্যবস্থাপনা (Memory/Redis বাস্তবায়িত; Cookie/Database পরিকল্পনাধীন) | `server/web/session` |
 | `bee_template` | টেমপ্লেট রেন্ডারিং | — (বর্ধিত) |
 | `bee_kv` | KV/ক্যাশে বিমূর্তন + প্রকৃত Redis পুল ও লক + status / কনফিগারযোগ্য টাইমআউট / watchdog / সীমিত-অপেক্ষার acquire / TLS·ACL / Sentinel·Cluster | `client/cache` (বর্ধিত) |
@@ -102,7 +102,7 @@ bee_rust = { version = "1.7.1", default-features = false, features = ["router", 
 এগুলো আলাদাভাবেও নির্ভরতা করা যায় — যেমন শুধু একটি Elasticsearch ক্লায়েন্ট：
 
 ```toml
-bee_search = { version = "1.7.1", features = ["elasticsearch"] }
+bee_search = { version = "1.8.0", features = ["elasticsearch"] }
 ```
 
 ## সমর্থিত ডেটাবেস

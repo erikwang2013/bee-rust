@@ -4,6 +4,21 @@
 
 > संस्करणन: जब तक प्रोजेक्ट 1.x है, माइनर रिलीज़ में API-तोड़ने वाले बदलाव हो सकते हैं; यदि आप `OrmError` पर exhaustive match करते हैं तो सटीक संस्करण पिन करें। 1.3.0 और 1.6.0 देखें।
 
+## [1.8.0] — 2026-12-28
+
+### जोड़ा गया
+- `bee_cache`: `ProtectedCache` `Cache` को cache-aside `get_or_load(key, ttl, loader)` के साथ लपेटता है — प्रति-key प्रोसेस-के-अंदर singleflight समवर्ती लोड को एक साथ जोड़ता है (cache breakdown), अनुपस्थित मानों को नकारात्मक मार्कर व `negative_ttl` (डिफ़ॉल्ट 30s, penetration) के साथ कैश किया जाता है, और संग्रहीत TTL में `ttl_jitter` (डिफ़ॉल्ट ±10%, avalanche) से जिटर लगता है; `invalidate(key)` दोनों प्रकार की प्रविष्टियाँ साफ़ करता है और epoch जाँच का उपयोग करता है ताकि साथ चल रहे लोड पुराने मान संग्रहीत न करें। प्रविष्टियाँ आरक्षित key नेमस्पेस `bee:protect:val:` / `bee:protect:neg:` का उपयोग करती हैं; कैश बैकएंड की त्रुटियाँ loader पर डिग्रेड होती हैं।
+- `bee_orm`: `CheckedConn` SQLite, PostgreSQL और MySQL के लिए `Db` लागू करता है, इसलिए `Model` / `QuerySet` ऑपरेशन (`create()` वापस पढ़ना सहित) `begin()` ट्रांज़ैक्शन के अंदर उसी checkout किए गए कनेक्शन पर चलते हैं। `CheckedConn` के drop होने पर भी uncommitted ट्रांज़ैक्शन rollback होते हैं: SQLite समकालिक रूप से, PostgreSQL और MySQL वर्तमान Tokio runtime पर best-effort `ROLLBACK` चलाकर (runtime न होने पर MySQL पूल के checkout reset पर लौटता है)।
+- `bee_router`: opt-in idempotency/replay middleware — `Router::idempotency(IdempotencyConfig::new(cache))` गैर-GET/HEAD अनुरोधों पर `Idempotency-Key` संभालता है। अपारदर्शी कैश key में method, path/query, Host, Authorization, Cookie, key और request body शामिल हैं; पूर्ण हुए `2xx` रिस्पॉन्स जो `max_body` (डिफ़ॉल्ट 1 MiB) तक हैं, `ttl` (डिफ़ॉल्ट 24h; `Set-Cookie` या `Vary` वाले रिस्पॉन्स कैश नहीं होते) के लिए संग्रहीत होते हैं और retry पर `X-Bee-Idempotency: replayed` के साथ फिर दिए जाते हैं। अमान्य key 400 देती हैं, बहुत बड़े request body (डिफ़ॉल्ट 2 MiB) 413 देते हैं, प्रोसेस के भीतर समवर्ती डुप्लिकेट 409 `in-progress` देते हैं; कैश ऑपरेशन `cache_timeout` (डिफ़ॉल्ट 2s) से बंधे हैं।
+
+### बदला गया
+- `bee_orm`: MySQL `CheckedConn` कनेक्शन को आंतरिक async mutex के पीछे रखता है और multi-statement insert read-back तथा ट्रांज़ैक्शन नियंत्रण को एक ही lock के अंतर्गत क्रमबद्ध करता है; SQLite `CheckedConn` `Db` लागू करने के लिए आंतरिक mutex का उपयोग करता है; PostgreSQL रूपांतरण helpers को `pool/postgres/convert.rs` में स्थानांतरित किया गया (कोई API परिवर्तन नहीं)।
+
+### सीमाएँ
+- `ProtectedCache` singleflight और idempotency in-flight duplicate guard प्रोसेस-लोकल हैं; कई इंस्टेंस `RedisLock` या sticky routing से समन्वय किए बिना भी वही loader/अनुरोध समवर्ती रूप से चला सकते हैं। `ProtectedCache::invalidate` प्रोसेस-पार कैश वर्ज़न क्रम नहीं देता।
+- Idempotency केवल `2xx` रिस्पॉन्स संग्रहीत करता है, `Set-Cookie` या `Vary` वाले रिस्पॉन्स कभी नहीं; hop-by-hop हेडर, `Content-Length` और `Date` हटाकर replay पर पुनर्निर्मित किए जाते हैं। केवल `Idempotency-Key` हेडर मान्य है।
+- SQLite `CheckedConn` के `Db` कॉल समकालिक ही रहते हैं और async टास्क को ब्लॉक कर सकते हैं; MySQL का drop-rollback सक्रिय Tokio runtime चाहता है (वरना अगले पूल checkout reset द्वारा ट्रांज़ैक्शन rollback होता है)।
+
 ## [1.7.1] — 2026-12-28
 
 ### सुरक्षा

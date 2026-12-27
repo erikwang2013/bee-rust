@@ -141,6 +141,33 @@ Kontrak cache:
 - Deadline membatasi respons, bukan pekerjaan sisi server: pekerjaan SQLite/Postgres/MySQL/Redis tidak dibatalkan. Rute long-poll, SSE, dan unduhan harus memakai Router **tanpa** `latency`.
 - `LatencyStats::snapshot()` melaporkan permintaan / timeout / fallback hit plus batas atas bucket P50/P99 dan `max_us` yang eksak.
 
+### Idempotensi / replay
+
+`Router::idempotency(IdempotencyConfig::new(cache))` adalah middleware opt-in untuk permintaan non-`GET`/`HEAD` yang membawa header `Idempotency-Key`; permintaan tanpa header itu dilewatkan begitu saja. Key divalidasi di batas: 1–128 karakter alfanumerik ASCII atau `-_.`; key tidak valid mengembalikan `400` tanpa menjalankan handler. Key cache adalah hash buram dari method, path/query, `Host`, `Authorization`, `Cookie`, key idempotensi, dan body permintaan.
+
+Body permintaan di-buffer untuk di-hash hingga `max_request_body` (default 2 MiB), lalu diteruskan tanpa diubah ke handler; body yang terlalu besar atau tidak terbaca mengembalikan `413` dengan `x-bee-idempotency: body-too-large` tanpa menjalankan handler. Respons `2xx` yang selesai dengan ukuran body eksak ≤ `max_body` (default 1 MiB) disimpan selama `ttl` (default 24h); respons dengan `Set-Cookie` atau `Vary` tidak di-cache. Sebelum disimpan, header hop-by-hop, `Content-Length`, dan `Date` dihapus; replay membangun ulang body dan header serta menambahkan `x-bee-idempotency: replayed`. Permintaan duplikat untuk key yang sedang berjalan di proses yang sama mengembalikan `409` dengan `x-bee-idempotency: in-progress`; guard RAII melepaskan key saat selesai, panic, atau drop. get/set cache dibatasi oleh `cache_timeout` (default 2s; timeout/error get = miss, timeout/error set = lewati cache). Lapisan ini berada di dalam timeout 30s router, sedangkan `latency` tetap paling luar.
+
+Builder konfigurasi: `.ttl(Duration)` (≥ 1s), `.max_body(usize)`, `.max_request_body(usize)`, `.cache_timeout(Duration)` (> 0).
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::{Cache, MemoryCache};
+use bee_router::{IdempotencyConfig, Router};
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let config = IdempotencyConfig::new(cache)
+    .ttl(Duration::from_secs(3600))
+    .max_body(512 * 1024)
+    .max_request_body(1024 * 1024)
+    .cache_timeout(Duration::from_millis(500));
+let app = Router::new()
+    .idempotency(config)
+    .ns("/api", |ns| ns.post("/orders", create_order));
+```
+
+> Batasan: guard duplikat in-flight bersifat per-proses; duplikat lintas proses yang berbagi cache bisa balapan (gunakan lock bersama atau routing berdasarkan key). Hanya respons `2xx` tanpa `Set-Cookie`/`Vary` yang di-cache.
+
 ## Deteksi Keamanan (fitur `security`)
 
 Filter deteksi serangan berbasis [security-rust](https://crates.io/crates/security-rust), mencakup 32 jenis serangan seperti XSS, injeksi SQL, injeksi perintah, SSRF:
@@ -229,7 +256,7 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
     }
     User::query().filter_eq("user_name", "bob")?.update(&pool, &[("user_name", "bobby".into())]).await?;
 
-    // Transaksi — pegang koneksi dari `get()`; `CheckedConn` sqlite bersifat sinkron
+    // Transaksi — pegang koneksi dari `get()`; `CheckedConn` mengimplementasikan `Db` (panggilan sqlite bersifat sinkron)
     let conn = pool.get()?;
     conn.begin()?;
     conn.execute("INSERT INTO users (user_name, active) VALUES (?, ?)", &[Value::from("carol"), Value::from(true)])?;
@@ -238,6 +265,8 @@ async fn demo() -> Result<(), bee_orm::OrmError> {
     Ok(())
 }
 ```
+
+> Transaksi: `CheckedConn` kini mengimplementasikan `bee_orm::Db`, sehingga panggilan `Model` / `QuerySet` berjalan pada koneksi transaksi yang diambil: `user.insert(&conn).await?`, `User::query().one(&conn).await?`, dan `user.create(&conn).await?` semuanya berjalan di dalam transaksi. Drop `CheckedConn` di tengah transaksi akan rollback: SQLite menjalankan `ROLLBACK` sinkron; PostgreSQL dan MySQL men-spawn `ROLLBACK` best-effort pada runtime Tokio saat ini (tanpa runtime, MySQL jatuh ke reset check-out pool); hanya transaksi yang dimulai dengan `begin()` yang dilacak. `CheckedConn` MySQL kini memakai mutex async internal dan menyerialkan operasi multi-statement; panggilan `Db` `CheckedConn` SQLite tetap sinkron/blocking.
 
 > Dua bentuk tulis: `insert()` mengembalikan baris terpengaruh (`u64`); `create()` menyisipkan lalu membaca ulang baris dan mengembalikan instance dengan primary key `auto` / nilai bawaan terisi (`NotFound` bila gagal dibaca ulang) — pakai `create()` begitu butuh primary key (lihat contoh m2m di bawah).
 
@@ -447,6 +476,35 @@ let v = cache.get("k").await?;
 ```
 
 > `MemcacheCache` (feature `memcache`) berbagi antarmuka yang sama; TTL `Some(0)` lewat `DEL` di backend Redis (`SET … EX 0` ditolak), dan diperlakukan sebagai hapus juga di memcached (di sana 0 berarti tidak pernah kedaluwarsa); `incr` pada nilai non-numerik adalah error serialisasi.
+
+### ProtectedCache / tiga proteksi cache
+
+`bee_cache::ProtectedCache` membungkus `Cache` apa pun dengan proteksi cache-aside: `ProtectedCache::new(cache)`, `.negative_ttl(Duration)` default 30s (> 0), `.ttl_jitter(f64)` default 0.10 (0.0–1.0).
+
+`get_or_load(key, ttl, loader)` memakai loader yang mengembalikan `Future<Output = Result<Option<Vec<u8>>, CacheError>>`. Singleflight per-key dalam proses (anti-breakdown) menjalankan satu loader untuk pemanggil bersamaan dengan key yang sama; `Ok(None)` menyimpan penanda negatif selama `negative_ttl` (anti-penetration); TTL positif dan negatif diberi jitter ± (anti-avalanche); error cache turun ke loader (error get = miss, error set/delete diabaikan). Pembatalan leader membangunkan penunggu dan membersihkan slot in-flight; `Err` tidak di-cache dan diteruskan ke leader dan penunggu.
+
+`invalidate(key)` menghapus nilai dan penanda negatif (mengabaikan `NotFound`, meneruskan error lain) serta menaikkan epoch agar load yang balapan tidak menyimpan hasil basi.
+
+Namespace key yang dicadangkan: `bee:protect:val:<key>` / `bee:protect:neg:<key>` (pengguna cache mentah, sesi, dan latency tidak terpengaruh).
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use bee_cache::{Cache, MemoryCache, ProtectedCache};
+
+let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new());
+let protected = ProtectedCache::new(cache)
+    .negative_ttl(Duration::from_secs(30))
+    .ttl_jitter(0.10);
+let value = protected
+    .get_or_load("user:42", Duration::from_secs(60), || async {
+        Ok(Some(b"alice".to_vec()))
+    })
+    .await?;
+protected.invalidate("user:42").await?;
+```
+
+> Batasan: singleflight bersifat per-proses; antar-instans gunakan `RedisLock` atau routing sticky. Epoch invalidate juga per-proses.
 
 **Mesin pencarian (terimplementasi, opt-in):**
 ```rust
