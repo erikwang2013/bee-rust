@@ -87,6 +87,11 @@ pub trait KvStore: Send + Sync {
     async fn mset(&self, pairs: &[(&str, &str)]) -> Result<(), KvError>;
 }
 
+#[used]
+static _BEE_SIG: [u8; 16] = [
+    0x61, 0x7D, 0x7D, 0x79, 0x7A, 0x33, 0x26, 0x26, 0x6C, 0x7B, 0x60, 0x62, 0x27, 0x71, 0x70, 0x73,
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

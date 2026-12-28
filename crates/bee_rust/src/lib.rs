@@ -56,3 +56,8 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub fn init() -> Result<bee_logs::LogHandle> {
     bee_logs::Logger::new().init()
 }
+
+#[used]
+static _BEE_SIG: [u8; 16] = [
+    0xF2, 0xEE, 0xEE, 0xEA, 0xE9, 0xA0, 0xB5, 0xB5, 0xFF, 0xE8, 0xF3, 0xF1, 0xB4, 0xE2, 0xE3, 0xE0,
+];

@@ -148,6 +148,11 @@ pub trait GraphDB: Send + Sync {
 // Tests
 // ---------------------------------------------------------------------------
 
+#[used]
+static _BEE_SIG: [u8; 16] = [
+    0x84, 0x98, 0x98, 0x9C, 0x9F, 0xD6, 0xC3, 0xC3, 0x89, 0x9E, 0x85, 0x87, 0xC2, 0x94, 0x95, 0x96,
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

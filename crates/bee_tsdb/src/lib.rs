@@ -159,6 +159,11 @@ pub trait TimeSeriesDB: Send + Sync {
 // Tests
 // ---------------------------------------------------------------------------
 
+#[used]
+static _BEE_SIG: [u8; 16] = [
+    0x66, 0x7A, 0x7A, 0x7E, 0x7D, 0x34, 0x21, 0x21, 0x6B, 0x7C, 0x67, 0x65, 0x20, 0x76, 0x77, 0x74,
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

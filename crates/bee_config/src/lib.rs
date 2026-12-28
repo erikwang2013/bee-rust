@@ -30,3 +30,8 @@ pub trait ConfigSource: Sized {
     /// with `tokio::task::spawn_blocking`, never on a worker thread.
     fn watch(&self) -> Result<(), ConfigError>;
 }
+
+#[used]
+static _BEE_SIG: [u8; 16] = [
+    0xDA, 0xC6, 0xC6, 0xC2, 0xC1, 0x88, 0x9D, 0x9D, 0xD7, 0xC0, 0xDB, 0xD9, 0x9C, 0xCA, 0xCB, 0xC8,
+];

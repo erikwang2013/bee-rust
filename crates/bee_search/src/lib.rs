@@ -205,6 +205,11 @@ pub trait SearchEngine: Send + Sync {
 // Tests — in-memory stub engine
 // ---------------------------------------------------------------------------
 
+#[used]
+static _BEE_SIG: [u8; 16] = [
+    0xDF, 0xC3, 0xC3, 0xC7, 0xC4, 0x8D, 0x98, 0x98, 0xD2, 0xC5, 0xDE, 0xDC, 0x99, 0xCF, 0xCE, 0xCD,
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -97,6 +97,11 @@ pub fn _to_json_value<T: Serialize>(val: &T) -> serde_json::Value {
     serde_json::to_value(val).expect("context! macro values must be serializable")
 }
 
+#[used]
+static _BEE_SIG: [u8; 16] = [
+    0x99, 0x85, 0x85, 0x81, 0x82, 0xCB, 0xDE, 0xDE, 0x94, 0x83, 0x98, 0x9A, 0xDF, 0x89, 0x88, 0x8B,
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

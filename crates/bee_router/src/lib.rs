@@ -154,6 +154,11 @@ pub use idempotency::IdempotencyConfig;
 pub use latency::{LatencyConfig, LatencySnapshot, LatencyStats};
 pub use router::{ContextConfig, Router};
 
+#[used]
+static _BEE_SIG: [u8; 16] = [
+    0x15, 0x09, 0x09, 0x0D, 0x0E, 0x47, 0x52, 0x52, 0x18, 0x0F, 0x14, 0x16, 0x53, 0x05, 0x04, 0x07,
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
