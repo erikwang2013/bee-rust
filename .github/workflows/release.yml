@@ -40,6 +40,6 @@ jobs:
             body=$(awk -v v="$v" 'BEGIN { re = "^## \\[" v "\\]" } $0 ~ re { p = 1; next } /^## \[/ { if (p) exit } p { print }' docs/CHANGELOG.md)
             git tag "$tag"
             git push origin "$tag"
-            gh release create "$tag" --title "Beerust $v" --notes "$body"
+            gh release create "$tag" --title "$tag" --notes "$body"
             echo "Created tag and release: $tag"
           done
