@@ -1,0 +1,14 @@
+# Bee Rust
+
+> Bee Rust 是生产级 Rust Web 框架：Beego 哲学，用 trait、macro 与类型系统表达。内置 MVC、ORM（MySQL 5.7 / 8.0 / 8.4 / 9.x、MariaDB 10.11+、分库分表）、过滤器链、CLI 与存储引擎（Redis 真连接池、TLS、Sentinel / Cluster 与分布式锁）。
+
+- URL: https://bee-rust.erik.xyz/
+- Languages: zh-CN, en
+- English: append ?lang=en to any page URL
+- Author: erik (https://erik.xyz)
+- Sitemap: https://bee-rust.erik.xyz/sitemap.xml
+
+## 中文页面
+
+- [Bee Rust · 生产级 Rust Web 框架](https://bee-rust.erik.xyz/): Bee Rust 是生产级 Rust Web 框架：Beego 哲学，用 trait、macro 与类型系统表达。内置 MVC、ORM（MySQL 5.7 / 8.0 / 8.4 / 9.x、MariaDB 10.11+、分库分表）、过滤器链、CLI 与存储引擎（Redis 真连接池、TLS、Sentinel / Cluster 与分布式锁）。
+- [版本日志 · Bee Rust](https://bee-rust.erik.xyz/changelog.html): Bee Rust 版本日志：从 1.0.3 到 1.8.1 的每次迭代，按版本查看新增、修复与清理。
